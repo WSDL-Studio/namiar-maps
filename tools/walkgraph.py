@@ -47,6 +47,9 @@ CLASS = {
 FOOT_OK = {'yes', 'designated', 'permissive', 'official'}
 ONEWAY_FWD = 1 << 13
 ONEWAY_BWD = 1 << 14
+# Droga prywatna (access=private, foot=private): w grafie z dużą karą – silnik wchodzi na nią tylko przy starcie lub celu
+# (dom na prywatnej uliczce osiedla, np. Widokowa w Wieliczce – ślad właściciela 28.11), nie jako skrót.
+PRIVATE = 1 << 15
 # „oneway” bez dopisku dotyczy pieszych tylko na drogach pieszych (na ulicy czy drodze rowerowej – pojazdów).
 FOOT_WAYS = {'path', 'footway', 'steps', 'via_ferrata', 'pedestrian', 'corridor'}
 
@@ -74,7 +77,7 @@ def walkable(t):
     if hw not in CLASS:
         return None
     foot = t.get('foot', '')
-    if foot == 'no' or t.get('access') in ('no', 'private') and foot not in FOOT_OK:
+    if foot == 'no' or t.get('access') == 'no' and foot not in FOOT_OK:
         return None
     if t.get('motorroad') == 'yes':
         return None
@@ -141,7 +144,8 @@ class Ways(osmium.SimpleHandler):
             return
         sac = SAC.get(t.get('sac_scale', ''), 5 if cls == 7 else 0)
         sidewalk = 1 if t.get('sidewalk', 'no') not in ('no', 'none', 'separate') or t.get('footway') == 'sidewalk' else 0
-        flags = cls | (sac << 4) | (self.colors.get(w.id, 0) << 7) | (sidewalk << 12) | oneway(t)
+        private = PRIVATE if (t.get('access') == 'private' or t.get('foot') == 'private') and t.get('foot', '') not in FOOT_OK else 0
+        flags = cls | (sac << 4) | (self.colors.get(w.id, 0) << 7) | (sidewalk << 12) | oneway(t) | private
         prev = None
         for n in w.nodes:
             if not n.location.valid():
