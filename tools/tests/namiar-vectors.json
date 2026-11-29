@@ -1,0 +1,12 @@
+{
+ "note": "Wektory wspólne dla strony namiaru (docs/namiar/index.html, test tools/tests/test_namiar_page.js) i aplikacji (NamiarCode.kt). Zmiana zapisu = zmiana po obu stronach i nowe wektory.",
+ "polyline": {
+  "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-",
+  "encoded": "4ygxJi4i6D8E44CMirB-mhmC7t73a",
+  "points": [[49.9742, 20.00257], [49.97498, 20.01677], [49.97504, 20.02366], [38.5, -120.2]]
+ },
+ "genitive": [
+  ["Ania", "Ani"], ["Kasia", "Kasi"], ["Maja", "Mai"], ["Monika", "Moniki"], ["Olga", "Olgi"],
+  ["Marta", "Marty"], ["Marek", "Marka"], ["Paweł", "Pawła"], ["Piotr", "Piotra"], ["Bruno", "Bruno"]
+ ]
+}

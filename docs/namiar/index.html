@@ -25,7 +25,8 @@
   a.btn { display:block; text-align:center; text-decoration:none; font-weight:700; border-radius:12px; padding:15px; margin-top:10px; }
   a.primary { background:var(--orange); color:var(--ink); font-size:17px; }
   a.ghost { color:var(--cream-dim); font-weight:600; font-size:14px; }
-  .warn { color:var(--orange); font-weight:600; font-size:14px; margin-top:8px; }
+  /* .stale – nota „brak aplikacji” (#noapp); ten sam pomarańcz co ostrzeżenie o starym namiarze. */
+  .warn, .stale { color:var(--orange); font-weight:600; font-size:14px; margin-top:8px; }
   footer { color:var(--cream-dim); font-size:12px; text-align:center; margin-top:22px; }
   .leaflet-container { font:inherit; }
 </style>
@@ -69,15 +70,20 @@
   var lat = parseFloat(q.la), lon = parseFloat(q.lo);
   if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180)) { document.getElementById('place').textContent = 'Niepełny link'; return; }
   var t = parseInt(q.t || '0', 10), age = t ? Math.max(0, Math.round((Date.now() / 1000 - t) / 60)) : null;
-  function gen(n) { // „od Ani” – prosty dopełniacz jak w aplikacji
-    var l = n.toLowerCase();
+  // Dopełniacz imienia („Namiar od Ani”) – te same reguły w tej samej kolejności co NamiarCode.genitive w aplikacji
+  // (core/share/NamiarCode.kt); wektory wspólne: tools/tests/namiar-vectors.json. Zmiana reguły = zmiana po obu stronach.
+  function gen(name) {
+    var n = name.trim();
     if (n.length < 3) return n;
-    if (/ia$/.test(l)) return n.slice(0, -1);
-    if (/(ka|ga)$/.test(l)) return n.slice(0, -1) + 'i';
-    if (/a$/.test(l)) return n.slice(0, -1) + 'y';
-    if (/ek$/.test(l)) return n.slice(0, -2) + 'ka';
-    if (/eł$/.test(l)) return n.slice(0, -2) + 'ła';
-    if (/[bcdfghjklmnprstwz]$/.test(l)) return n + 'a';
+    var l = n.toLowerCase();
+    if (/ia$/.test(l)) return n.slice(0, -1);              // Ania → Ani, Kasia → Kasi
+    if (/ja$/.test(l)) return n.slice(0, -2) + 'i';        // Maja → Mai
+    if (/(ka|ga)$/.test(l)) return n.slice(0, -1) + 'i';   // Monika → Moniki, Olga → Olgi
+    if (/a$/.test(l)) return n.slice(0, -1) + 'y';         // Marta → Marty
+    if (/ek$/.test(l)) return n.slice(0, -2) + 'ka';       // Marek → Marka
+    if (/eł$/.test(l)) return n.slice(0, -2) + 'ła';       // Paweł → Pawła
+    if (/o$/.test(l)) return n;                            // Bruno, Hugo – bez pewnej odmiany
+    if (/[bcdfghjklmnprstwz]$/.test(l)) return n + 'a';    // Piotr → Piotra, Adam → Adama
     return n;
   }
   document.getElementById('from').textContent = q.f ? 'Namiar od ' + gen(q.f) : 'Namiar';
