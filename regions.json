@@ -14,7 +14,7 @@
     {"id": "polska-poludnie", "name": "Polska – południe", "geofabrik": "poland", "bbox": [49.00, 14.10, 51.10, 24.20]},
     {"id": "polska-srodek", "name": "Polska – środek", "geofabrik": "poland", "bbox": [51.00, 14.10, 52.80, 24.20]},
     {"id": "polska-polnoc", "name": "Polska – północ", "geofabrik": "poland", "bbox": [52.70, 14.10, 54.90, 24.20]},
-    {"id": "czechy", "name": "Czechy", "geofabrik": "czech-republic"},
-    {"id": "slowacja", "name": "Słowacja", "geofabrik": "slovakia"}
+    {"id": "czechy", "name": "Czechy", "geofabrik": "czech-republic", "bbox": [48.54, 12.08, 51.07, 18.87]},
+    {"id": "slowacja", "name": "Słowacja", "geofabrik": "slovakia", "bbox": [47.72, 16.82, 49.62, 22.58]}
   ]
 }

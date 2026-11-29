@@ -151,24 +151,37 @@ jobs:
             out/*.walk.gz
           retention-days: 3
 
+  # Lista map krajów z regions.json (jedno źródło prawdy – ta sama lista trafia do katalogu maps.json w tools/manifest.py).
+  # Polska w trzech pasach (zachodzą na siebie o ok. 10 km): każdy mieści się w pamięci, a turysta pobiera tylko swój
+  # kawałek; cała Polska budowała się prawie 3 h i ważyła ok. 1 GB. Prostokąt (bbox) zawsze podany: bez niego writer
+  # brał granice z nagłówka pliku (po scaleniu ze szlakami – cała Ziemia) i kończyła mu się pamięć, a aplikacja bez
+  # ramki w katalogu nie instalowała kafli tras dla tej mapy.
+  country-matrix:
+    if: ${{ !inputs.only_ranges }}
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          rows = []
+          for r in json.load(open('regions.json', encoding='utf-8'))['countries']:
+              assert len(r.get('bbox', [])) == 4, f"{r['id']}: brak bbox w regions.json"
+              rows.append({'id': r['id'], 'geofabrik': r['geofabrik'], 'bbox': ','.join(f'{v:.2f}' for v in r['bbox'])})
+          print('matrix=' + json.dumps({'include': rows}))
+          PY
+
   countries:
     if: ${{ !inputs.only_ranges }}
-    needs: download
+    needs: [download, country-matrix]
     runs-on: ubuntu-latest
     timeout-minutes: 340
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # Polska w trzech pasach (zachodzą na siebie o ok. 10 km): każdy mieści się w pamięci, a turysta
-          # pobiera tylko swój kawałek. Cała Polska budowała się prawie 3 h i ważyła ok. 1 GB.
-          - { id: polska-poludnie, geofabrik: poland, bbox: "49.00,14.10,51.10,24.20" }
-          - { id: polska-srodek, geofabrik: poland, bbox: "51.00,14.10,52.80,24.20" }
-          - { id: polska-polnoc, geofabrik: poland, bbox: "52.70,14.10,54.90,24.20" }
-          # Prostokąt zawsze podany: bez niego writer brał granice z nagłówka pliku (po scaleniu ze szlakami – cała
-          # Ziemia) i kończyła mu się pamięć.
-          - { id: czechy, geofabrik: czech-republic, bbox: "48.54,12.08,51.07,18.87" }
-          - { id: slowacja, geofabrik: slovakia, bbox: "47.72,16.82,49.62,22.58" }
+      matrix: ${{ fromJSON(needs.country-matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - name: Narzędzia
