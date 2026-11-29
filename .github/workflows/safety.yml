@@ -11,6 +11,8 @@ on:
     - cron: "17 2 * * *"
     - cron: "17 3 * * *"
   push:
+    # Tylko main: push z gałęzi roboczej publikował do produkcyjnego wydania „latest” (audyt A3).
+    branches: [main]
     paths:
       - "tools/safety.py"
       - "sources.json"
