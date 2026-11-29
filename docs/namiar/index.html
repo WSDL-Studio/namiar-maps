@@ -118,6 +118,7 @@
     while (i < str.length) { var da = next(), db = next(); if (da === null || db === null) break; la += da; lo += db; out.push([la / 1e5, lo / 1e5]); }
     return out;
   }
+  var routeAll = [];
   if (q.r) {
     var pts = q.r.split(';').map(function (s) { var f = s.split(','); return [parseFloat(f[0]), parseFloat(f[1]), f[2] || '']; })
       .filter(function (p) { return isFinite(p[0]) && isFinite(p[1]); });
@@ -128,8 +129,8 @@
       L.circleMarker([p[0], p[1]], { radius: 7, color: '#1E2212', weight: 2, fillColor: '#2F5D3A', fillOpacity: 1 }).addTo(map)
         .bindTooltip(String.fromCharCode(65 + i) + (p[2] ? ' · ' + p[2] : ''), { direction: 'top', offset: [0, -8] });
     });
-    var all = (line.length >= 2 ? line : pts.map(function (p) { return [p[0], p[1]]; }));
-    if (all.length >= 2) map.fitBounds(L.latLngBounds(all).extend([lat, lon]), { padding: [30, 30] });
+    routeAll = (line.length >= 2 ? line : pts.map(function (p) { return [p[0], p[1]]; }));
+    if (routeAll.length >= 2) map.fitBounds(L.latLngBounds(routeAll).extend([lat, lon]), { padding: [30, 30] });
   }
   if (navigator.geolocation) navigator.geolocation.getCurrentPosition(function (p) {
     var a = p.coords.latitude * Math.PI / 180, b = lat * Math.PI / 180, dl = (lon - p.coords.longitude) * Math.PI / 180;
@@ -140,7 +141,8 @@
     document.getElementById('bear').textContent = Math.round(brg) + '°';
     L.circleMarker([p.coords.latitude, p.coords.longitude], { radius: 6, color: '#fff', weight: 2, fillColor: '#2F5D3A', fillOpacity: 1 }).addTo(map)
       .bindTooltip('Ty (Twój telefon)', { permanent: true, direction: 'bottom', offset: [0, 8] }).openTooltip();
-    map.fitBounds(L.latLngBounds([[lat, lon], [p.coords.latitude, p.coords.longitude]]), { padding: [40, 40] });
+    // Widok obejmuje nadawcę, Twój telefon i cały przebieg szlaku.
+    map.fitBounds(L.latLngBounds([[lat, lon], [p.coords.latitude, p.coords.longitude]].concat(routeAll)), { padding: [40, 40] });
   }, function () {}, { timeout: 8000 });
 })();
 </script>
