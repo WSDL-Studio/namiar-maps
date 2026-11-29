@@ -54,10 +54,17 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
 (function () {
-  var q = {};
-  location.hash.replace(/^#/, '').split('&').forEach(function (kv) {
-    var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' '));
-  });
+  // Zapis zwięzły (2~lat,lon~wys~gps~czas36~miejsce~imię~szlak) albo starszy z nazwami pól (v=1&la=…).
+  var q = {}, h = location.hash.replace(/^#/, '');
+  if (h.indexOf('2~') === 0) {
+    var f = h.split('~').map(function (x) { try { return decodeURIComponent(x.replace(/\+/g, ' ')); } catch (e) { return x; } });
+    var ll = (f[1] || '').split(',');
+    q = { la: ll[0], lo: ll[1], e: f[2], a: f[3], t: f[4] ? String(parseInt(f[4], 36)) : '', p: f[5], f: f[6], r: f[7] };
+  } else {
+    h.split('&').forEach(function (kv) {
+      var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' '));
+    });
+  }
   var lat = parseFloat(q.la), lon = parseFloat(q.lo);
   if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180)) { document.getElementById('place').textContent = 'Niepełny link'; return; }
   var t = parseInt(q.t || '0', 10), age = t ? Math.max(0, Math.round((Date.now() / 1000 - t) / 60)) : null;
@@ -81,7 +88,7 @@
   document.getElementById('meta').textContent = meta.join(' · ');
   if (age !== null && age >= 240) document.getElementById('stale').hidden = false;
   document.getElementById('pos').textContent = lat.toFixed(5) + '\n' + lon.toFixed(5);
-  document.getElementById('open').href = 'mudnav://namiar?' + location.hash.replace(/^#/, '');
+  document.getElementById('open').href = 'namiar://n?' + location.hash.replace(/^#/, '');
   document.getElementById('osm').href = 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lon + '#map=15/' + lat + '/' + lon;
   var map = L.map('map', { zoomControl: false }).setView([lat, lon], 14);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
