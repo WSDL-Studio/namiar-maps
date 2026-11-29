@@ -1,0 +1,3 @@
+highway=path|foot=no	Orla Perć – odcinek zamknięty	4921909,2001639,-29,461,-48,771
+highway=footway|foot:conditional=no @ (Nov 01-Jun 15)	Chodník TANAP | zima	4917950,2008810,50,90
+highway=track|access=private		5000000,1500000,1,-1

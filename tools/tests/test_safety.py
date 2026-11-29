@@ -1,0 +1,48 @@
+"""closures.tsv z zapisu tools/safety.py (encode_rule, encode_coords, relevant) – plik wzorcowy fixtures/closures.tsv,
+czytany też przez test ClosureDataset w MudNavProd (ta sama reguła, nazwa i współrzędne 1e-5° przyrostowo)."""
+import golden
+from golden import golden as check
+
+import safety
+
+WAYS = [
+    {'tags': {'highway': 'path', 'foot': 'no', 'name': 'Orla Perć – odcinek zamknięty', 'sac_scale': 'alpine_hiking'},
+     'geometry': [{'lat': 49.21909, 'lon': 20.01639}, {'lat': 49.21880, 'lon': 20.02100}, {'lat': 49.21832, 'lon': 20.02871}]},
+    {'tags': {'highway': 'footway', 'foot:conditional': 'no @ (Nov 01-Jun 15)', 'name': 'Chodník\tTANAP | zima'},
+     'geometry': [{'lat': 49.1795, 'lon': 20.0881}, {'lat': 49.1800, 'lon': 20.0890}]},
+    {'tags': {'highway': 'track', 'access': 'private'},
+     'geometry': [{'lat': 50.0, 'lon': 15.0}, {'lat': 50.00001, 'lon': 14.99999}]},
+    {'tags': {'highway': 'path', 'foot': 'yes'}, 'geometry': [{'lat': 49.0, 'lon': 19.0}, {'lat': 49.1, 'lon': 19.1}]},  # nie zamknięty
+]
+
+
+def lines():
+    out = []
+    for w in WAYS:
+        t = w['tags']
+        if not safety.relevant(t):
+            continue
+        out.append(f"{safety.encode_rule(t)}\t{(t.get('name:pl') or t.get('name') or '').replace(chr(9), ' ')}\t{safety.encode_coords(w['geometry'])}")
+    return out
+
+
+def test_relevant():
+    assert [safety.relevant(w['tags']) for w in WAYS] == [True, True, True, False]
+
+
+def test_rule_and_coords():
+    ls = lines()
+    assert ls[0].split('\t')[0] == 'highway=path|foot=no'
+    # „|” w wartości zamieniony na „/” (separator reguły), tabulator w nazwie na spację.
+    assert ls[1].split('\t')[0] == 'highway=footway|foot:conditional=no @ (Nov 01-Jun 15)' and ls[1].split('\t')[1] == 'Chodník TANAP | zima'
+    assert ls[2].split('\t')[2] == '5000000,1500000,1,-1'
+    assert ls[0].split('\t')[2].startswith('4921909,2001639,-29,461,')
+
+
+def test_golden_closures():
+    check('closures.tsv', '\n'.join(lines()) + '\n')
+
+
+if __name__ == '__main__':
+    import sys
+    golden.run_module(sys.modules[__name__])

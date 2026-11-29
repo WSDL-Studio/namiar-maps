@@ -1,0 +1,18 @@
+{
+ "generated": "2026-11-30",
+ "tileSize": 0.5,
+ "tiles": [
+  {
+   "name": "N4900E01950",
+   "sizeBytes": 119,
+   "sha256": "6cbed294149cf784319bc7850f28cf2db9576e927208152e5b13dbb95e135aae",
+   "url": "https://github.com/blue-samirai-141/mudnav-maps/releases/download/walk-tiles-1/N4900E01950.mnwt"
+  },
+  {
+   "name": "N4950E01950",
+   "sizeBytes": 76,
+   "sha256": "c1d2a25451cd795ee2f21ef9604a0a4325adb30577789e3d310eb3e84cbdef0a",
+   "url": "https://github.com/blue-samirai-141/mudnav-maps/releases/download/walk-tiles-1/N4950E01950.mnwt"
+  }
+ ]
+}

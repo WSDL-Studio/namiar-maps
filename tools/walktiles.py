@@ -92,7 +92,9 @@ def build_tiles(lat, lon, ele, edges, out_dir, only=None):
             continue
         data = encode_tile(t, eids, lat, lon, ele, edges, appears)
         path = os.path.join(out_dir, tile_name(t) + '.mnwt')
-        with gzip.open(path, 'wb', compresslevel=9) as f:
+        # mtime=0: te same dane → ten sam plik i ta sama suma SHA-256 (nagłówek gzip bez czasu zapisu) – pliki wzorcowe
+        # w tools/tests/fixtures i porównanie katalogów między przebiegami.
+        with gzip.GzipFile(path, 'wb', compresslevel=9, mtime=0) as f:
             f.write(data)
         written.append((tile_name(t), os.path.getsize(path)))
     return written

@@ -1,0 +1,118 @@
+{
+ "version": 1,
+ "generatedAt": "2026-11-27T18:45:00+00:00",
+ "avalanche": [
+  {
+   "region": "PL-12",
+   "publisher": "TOPR",
+   "source": "TOPR",
+   "url": "https://lawiny.topr.pl/",
+   "name": "Tatry Wysokie i Tatry Zachodnie",
+   "regions": [
+    "PL-12"
+   ],
+   "bbox": [
+    49.15,
+    19.75,
+    49.32,
+    20.25
+   ],
+   "treelineM": 1500,
+   "publishedAt": "2026-11-27T18:30:00+01:00",
+   "validFrom": "2026-11-27T18:30:00+01:00",
+   "validUntil": "2026-11-28T20:00:00+01:00",
+   "tendency": "steady",
+   "levels": [
+    {
+     "level": 3,
+     "minM": 1500,
+     "maxM": null
+    },
+    {
+     "level": 2,
+     "minM": null,
+     "maxM": 1500
+    }
+   ],
+   "problems": [
+    {
+     "type": "wind_slab",
+     "name": "Deski śnieżne utworzone przez wiatr",
+     "minM": 1500,
+     "maxM": null,
+     "aspects": [
+      "N",
+      "NE",
+      "E",
+      "SE"
+     ]
+    },
+    {
+     "type": "persistent_weak_layers",
+     "name": "Słabe warstwy w starej pokrywie",
+     "minM": 1800,
+     "maxM": null,
+     "aspects": [
+      "N",
+      "NE",
+      "E",
+      "SE",
+      "S",
+      "SW",
+      "W",
+      "NW"
+     ]
+    }
+   ]
+  },
+  {
+   "region": "SK-01",
+   "publisher": "HZS",
+   "source": "HZS",
+   "url": "https://www.laviny.sk/",
+   "name": "SK-01",
+   "regions": [
+    "SK-01"
+   ],
+   "bbox": [
+    49.0,
+    19.9,
+    49.3,
+    20.3
+   ],
+   "treelineM": 1500,
+   "publishedAt": "2026-11-27T07:00:00+01:00",
+   "validFrom": "2026-11-27T07:00:00+01:00",
+   "validUntil": "2026-11-27T20:00:00+01:00",
+   "tendency": null,
+   "levels": [
+    {
+     "level": 2,
+     "minM": 1600
+    },
+    {
+     "level": 1,
+     "maxM": 1600
+    }
+   ],
+   "problems": [
+    {
+     "type": "wet_snow",
+     "name": "Mokry śnieg",
+     "minM": null,
+     "maxM": 1500,
+     "aspects": [
+      "S",
+      "SW",
+      "W"
+     ]
+    }
+   ]
+  }
+ ],
+ "sources": {
+  "regions:PL-12": "ok",
+  "topr": "ok",
+  "slovakia": "error: URLError(TimeoutError('timed out'))"
+ }
+}
