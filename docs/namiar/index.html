@@ -48,7 +48,6 @@
   </div>
   <p id="noapp" class="stale" hidden>Nie masz jeszcze Namiaru na tym telefonie – ten link otworzy się w aplikacji, gdy ją zainstalujesz.</p>
   <a class="btn primary" id="install" href="https://play.google.com/store/apps/details?id=pl.mudnav.app">Zainstaluj Namiar</a>
-  <small id="beta" style="display:block;text-align:center;opacity:.8;margin:-6px 0 8px">Namiar jest w testach przed publikacją w Google Play – jeśli sklep nie znajduje aplikacji, poproś nadawcę o plik instalacyjny.</small>
   <a class="btn ghost" id="open" href="#">Mam aplikację – otwórz w Namiarze</a>
   <a class="btn ghost" id="osm" href="#" target="_blank" rel="noopener">Zobacz tylko na mapie (OpenStreetMap)</a>
   <footer>Namiar to pozycja z chwili wysłania – nie śledzi nikogo. Mapa: © OpenStreetMap contributors.</footer>
@@ -110,11 +109,12 @@
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
   var here = L.circleMarker([lat, lon], { radius: 9, color: '#1E2212', weight: 2, fillColor: '#FC8C04', fillOpacity: 1 }).addTo(map);
   here.bindTooltip(q.p || 'Nadawca', { permanent: true, direction: 'top', offset: [0, -10] }).openTooltip();
-  // Przebieg szlaku (pole 8, zapis jak Google Encoded Polyline) – ciągła linia; bez niego tylko punkty A, B, C
+  // Przebieg szlaku (pole 8, zapis jak Google Encoded Polyline z alfabetem A-Za-z0-9.-) – ciągła linia; bez niego tylko punkty A, B, C
   // połączone przerywaną kreską (stare linki).
   function decodeLine(str) {
     var out = [], i = 0, la = 0, lo = 0;
-    function next() { var r = 0, sh = 0, b; do { if (i >= str.length) return null; b = str.charCodeAt(i++) - 63; if (b < 0) return null; r |= (b & 0x1f) << sh; sh += 5; } while (b >= 0x20); return (r & 1) ? ~(r >> 1) : (r >> 1); }
+    var AL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-';
+    function next() { var r = 0, sh = 0, b; do { if (i >= str.length) return null; b = AL.indexOf(str.charAt(i++)); if (b < 0) return null; r |= (b & 0x1f) << sh; sh += 5; } while (b >= 0x20); return (r & 1) ? ~(r >> 1) : (r >> 1); }
     while (i < str.length) { var da = next(), db = next(); if (da === null || db === null) break; la += da; lo += db; out.push([la / 1e5, lo / 1e5]); }
     return out;
   }
