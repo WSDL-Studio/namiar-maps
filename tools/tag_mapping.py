@@ -58,6 +58,11 @@ CROSSINGS = ''.join(
     for k, v in (('tunnel', 'culvert'), ('bridge', 'boardwalk'), ('bridge', 'viaduct'))
     if f'key="{k}" value="{v}"' not in xml[xml.find('<ways>'):]
 )
-xml = xml[:at] + '    <!-- MudNav: skały -->\n    <pois>\n' + ROCK_POIS + '    </pois>\n' + '    <!-- MudNav: szlaki turystyczne, poziomice, schroniska-budynki, skały -->\n    <ways>\n' + TRAILS + CONTOURS + ROCK_WAYS + PROTECT + CROSSINGS + (HUTS if 'key="tourism" value="alpine_hut"' not in xml[xml.find('<ways>'):] else '') + '    </ways>\n' + xml[at:]
+# Jaskinie (natural=cave_entrance) – punkt i obszar/linia (Jaskinia Pajęcza na Skrzycznem: w mapie był tylko podpis
+# wzdłuż linii, bez ikony; 29.11). Tylko gdy zestawu domyślnego brak (powtórzony wpis psułby mapowanie).
+CAVE = '        <osm-tag key="natural" value="cave_entrance" zoom-appear="13"/>\n'
+CAVE_POIS = CAVE if 'key="natural" value="cave_entrance"' not in xml[:xml.find('<ways>')] else ''
+CAVE_WAYS = CAVE if 'key="natural" value="cave_entrance"' not in xml[xml.find('<ways>'):] else ''
+xml = xml[:at] + '    <!-- MudNav: skały -->\n    <pois>\n' + CAVE_POIS + ROCK_POIS + '    </pois>\n' + '    <!-- MudNav: szlaki turystyczne, poziomice, schroniska-budynki, skały -->\n    <ways>\n' + TRAILS + CONTOURS + ROCK_WAYS + CAVE_WAYS + PROTECT + CROSSINGS + (HUTS if 'key="tourism" value="alpine_hut"' not in xml[xml.find('<ways>'):] else '') + '    </ways>\n' + xml[at:]
 open(sys.argv[2], 'w', encoding='utf-8').write(xml)
 print('tag-mapping ze szlakami i poziomicami:', sys.argv[2])
