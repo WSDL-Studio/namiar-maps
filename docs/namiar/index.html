@@ -46,7 +46,9 @@
     <img src="../icon-192.png" alt="" onerror="this.style.visibility='hidden'">
     <div><strong>Idź po szlaku z Namiarem</strong><small>Mapa offline i prowadzenie do nadawcy, także bez zasięgu.</small></div>
   </div>
+  <p id="noapp" class="stale" hidden>Nie masz jeszcze Namiaru na tym telefonie – ten link otworzy się w aplikacji, gdy ją zainstalujesz.</p>
   <a class="btn primary" id="install" href="https://play.google.com/store/apps/details?id=pl.mudnav.app">Zainstaluj Namiar</a>
+  <small id="beta" style="display:block;text-align:center;opacity:.8;margin:-6px 0 8px">Namiar jest w testach przed publikacją w Google Play – jeśli sklep nie znajduje aplikacji, poproś nadawcę o plik instalacyjny.</small>
   <a class="btn ghost" id="open" href="#">Mam aplikację – otwórz w Namiarze</a>
   <a class="btn ghost" id="osm" href="#" target="_blank" rel="noopener">Zobacz tylko na mapie (OpenStreetMap)</a>
   <footer>Namiar to pozycja z chwili wysłania – nie śledzi nikogo. Mapa: © OpenStreetMap contributors.</footer>
@@ -88,7 +90,21 @@
   document.getElementById('meta').textContent = meta.join(' · ');
   if (age !== null && age >= 240) document.getElementById('stale').hidden = false;
   document.getElementById('pos').textContent = lat.toFixed(5) + '\n' + lon.toFixed(5);
-  document.getElementById('open').href = 'namiar://n?' + location.hash.replace(/^#/, '');
+  // Otwarcie w aplikacji. Przeglądarka nie powie, czy Namiar jest zainstalowany; w Chrome na Androidzie adres
+  // intent:// otwiera aplikację, a gdy jej nie ma – wraca pod adres zapasowy (ta strona z ?noapp=1), więc pokazujemy
+  // wtedy „Zainstaluj”. Próbujemy raz, automatycznie, zaraz po wejściu z linku.
+  var payload = location.hash.replace(/^#/, '');
+  var android = /Android/i.test(navigator.userAgent), chrome = /Chrome\//i.test(navigator.userAgent) && !/EdgA|OPR|SamsungBrowser/i.test(navigator.userAgent);
+  var noapp = /[?&]noapp=1/.test(location.search);
+  var fallback = location.origin + location.pathname + '?noapp=1' + location.hash;
+  var intentUrl = 'intent://n?' + payload + '#Intent;scheme=namiar;package=pl.mudnav.app;S.browser_fallback_url=' + encodeURIComponent(fallback) + ';end';
+  var openBtn = document.getElementById('open');
+  openBtn.href = android && chrome ? intentUrl : 'namiar://n?' + payload;
+  if (noapp) { document.getElementById('noapp').hidden = false; }
+  else if (android && chrome && payload && !sessionStorage.getItem('namiar-tried-' + payload)) {
+    sessionStorage.setItem('namiar-tried-' + payload, '1');
+    setTimeout(function () { location.href = intentUrl; }, 300);
+  }
   document.getElementById('osm').href = 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lon + '#map=15/' + lat + '/' + lon;
   var map = L.map('map', { zoomControl: false }).setView([lat, lon], 14);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
