@@ -15,7 +15,10 @@
 Pokazujemy tylko fakty (stopień, wysokości, wystawy, typ problemu, ważność) i zawsze źródło z linkiem – bez opisów.
 
 Użycie: python3 tools/conditions.py [--topr] [--slovakia] [--gopr] [--regions avalanche-regions.json]
+                                    [--keep-regions POPRZEDNI-avalanche-regions.json]
                                     [--manual JSON [--region PL-12]] [--keep URL] conditions.json
+Kod wyjścia 1, gdy żadne z włączonych źródeł nie odpowiedziało (plik i tak powstaje – z komunikatem ręcznym i tym, co
+zostało z poprzedniego pliku); pole "sources" w conditions.json mówi, które źródło zawiodło.
 Format --manual (przykład): {"validUntil":"2026-11-27T20:00:00+01:00","levels":[{"level":2,"minM":1600},{"level":1,"maxM":1600}],
   "problems":[{"type":"wind_slab","minM":"treeline","aspects":"all"}]}
 """
@@ -54,14 +57,31 @@ def simplify_ring(pts, tol):
     """Douglas–Peucker na [lat, lon] (tolerancja w stopniach) – common.simplify na (lon, lat)."""
     return [pts[i] for i in simplify([(p[1], p[0]) for p in pts], tol)]
 
-def regions(countries=("PL-12", "PL", "SK", "CZ"), tol=0.0005):
-    """id → {"rings": [[[lat, lon], …], …], "bbox": [S, W, N, E]} z GeoJSON EAWS (tylko pierścienie zewnętrzne i otwory)."""
+def region_ids_of(country, ids):
+    """Które id regionów należą do pliku kraju: „PL-12” to jeden region, „PL” / „SK” / „CZ” – wszystkie z tym przedrostkiem."""
+    return [i for i in ids if i == country or ("-" not in country and i.startswith(country + "-"))]
+
+def regions(countries=("PL-12", "PL", "SK", "CZ"), tol=0.0005, previous=None, status=None):
+    """id → {"rings": [[[lat, lon], …], …], "bbox": [S, W, N, E]} z GeoJSON EAWS (tylko pierścienie zewnętrzne i otwory).
+
+    previous – regiony z poprzedniego avalanche-regions.json: kraj, którego nie udało się pobrać, bierze stamtąd swoje
+    regiony, a gdy mimo to wyszło mniej regionów niż było, zostaje cały poprzedni zestaw. Bez tego awaria źródła dawała
+    pusty plik, a aplikacja odrzucała komunikaty (brak ramki regionu) przez 7 dni (audyt A1).
+    status – słownik do wpisania „regions:KRAJ” → „ok” / „error: …”.
+    """
+    previous = previous or {}
     out = {}
     for c in countries:
         try:
             fc = json.loads(http(GEOJSON.format(c)))
         except Exception as ex:  # noqa: BLE001
-            log("regiony", c, ex); continue
+            log("regiony", c, ex)
+            if status is not None: status[f"regions:{c}"] = f"error: {ex!r}"[:200]
+            kept = region_ids_of(c, previous)
+            for rid in kept: out.setdefault(rid, previous[rid])
+            if kept: log("regiony", c, "– z poprzedniego pliku:", len(kept))
+            continue
+        if status is not None: status[f"regions:{c}"] = "ok"
         for f in fc.get("features", []):
             rid = f.get("properties", {}).get("id")
             g = f.get("geometry") or {}
@@ -75,6 +95,9 @@ def regions(countries=("PL-12", "PL", "SK", "CZ"), tol=0.0005):
             if rid and rings:
                 lats = [p[0] for r in rings for p in r]; lons = [p[1] for r in rings for p in r]
                 out[rid] = {"rings": rings, "bbox": [min(lats), min(lons), max(lats), max(lons)]}
+    if previous and len(out) < len(previous):
+        log(f"::warning::regiony: {len(out)} zamiast {len(previous)} z poprzedniego pliku – zostaje poprzedni zestaw")
+        return dict(previous)
     return out
 
 def union_bbox(boxes):
@@ -144,19 +167,23 @@ def entry(region, publisher, source, url, name, rids, reg, b, bbox=None, summary
             **b, **({"summary": summary} if summary else {})}
 
 def topr(reg):
-    """TOPR: plik z katalogu, z którego strona robi PDF (dziś albo wczoraj); zapas – archiwum EAWS (PL-12)."""
+    """TOPR: plik z katalogu, z którego strona robi PDF (dziś albo wczoraj); zapas – archiwum EAWS (PL-12).
+    Gdy żaden z adresów nie odpowiedział, rzuca wyjątek (źródło liczy się jako nieudane w „sources")."""
     today = dt.date.today()
+    errors = []
     for d in (today, today - dt.timedelta(days=1)):
         for url in (f"{TOPR_BASE}caaml_pl_{d.isoformat()}.json", EAWS_ARCHIVE.format(d=d.isoformat(), r="PL-12")):
             try:
                 docs = bulletins_of(json.loads(http(url)))
             except Exception as ex:  # noqa: BLE001
-                log("TOPR", url, ex); continue
+                log("TOPR", url, ex); errors.append(ex); continue
             if not docs: continue
             b = bulletin(docs[0], TREELINE["PL-12"])
             if b["levels"]:
                 log("TOPR z", url)
                 return [entry("PL-12", "TOPR", "TOPR", "https://lawiny.topr.pl/", NAMES["PL-12"], ["PL-12"], reg, b)]
+    if len(errors) == 4:
+        raise RuntimeError(f"żaden adres TOPR nie odpowiedział: {errors[-1]!r}")
     return []
 
 def slovakia(reg):
@@ -212,24 +239,42 @@ def main():
     ap.add_argument("--manual"); ap.add_argument("--region", default="PL-12")
     ap.add_argument("--regions", help="zapisz granice regionów (avalanche-regions.json)")
     ap.add_argument("--keep", help="poprzedni conditions.json: zostają jego wciąż ważne komunikaty regionów, których teraz nie ma")
+    ap.add_argument("--keep-regions", help="poprzedni avalanche-regions.json: zapas dla krajów, których granic nie udało się pobrać")
     a = ap.parse_args()
-    reg = regions()
+    status = {}
+    prev_regions = {}
+    if a.keep_regions:
+        try:
+            prev_regions = json.load(open(a.keep_regions, encoding="utf-8")).get("regions") or {}
+            log("poprzednie regiony:", len(prev_regions))
+        except Exception as ex:  # noqa: BLE001
+            log("poprzedni avalanche-regions.json:", ex)
+    reg = regions(previous=prev_regions, status=status)
     if a.regions:
+        if not reg:
+            log("::warning::regiony: nic nie pobrano i brak poprzedniego pliku – plik regionów będzie pusty")
         json.dump({"version": 1, "license": "CC0-1.0 (EAWS micro-regions, regions.avalanches.org)",
                    "regions": reg}, open(a.regions, "w"), separators=(",", ":"))
         log("regiony:", len(reg), ", ".join(sorted(reg)))
     found = []
     if a.manual:
         found += from_manual(json.loads(a.manual), a.region, reg)
+    attempted = failed = 0
     for flag, fn in ((a.topr, topr), (a.slovakia, slovakia), (a.gopr, gopr)):
         if not flag: continue
         if fn is topr and any(e["publisher"] == "TOPR" for e in found): continue
+        attempted += 1
         try:
             found += fn(reg)
+            status[fn.__name__] = "ok"
         except Exception as ex:  # noqa: BLE001 – brak jednego źródła nie może zatrzymać pliku
             import traceback; traceback.print_exc()
             log(fn.__name__, "błąd:", repr(ex))
-    out = {"version": 1, "generatedAt": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "avalanche": found}
+            status[fn.__name__] = f"error: {ex!r}"[:200]
+            failed += 1
+    # "sources": stan każdego źródła w tym przebiegu (aplikacja nie zna tego pola i je pomija; wersja formatu bez zmian).
+    out = {"version": 1, "generatedAt": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "avalanche": found,
+           "sources": status}
     if a.keep:
         try:
             old = json.loads(http(a.keep) if a.keep.startswith("http") else open(a.keep, "rb").read())
@@ -244,6 +289,12 @@ def main():
             log("poprzedni plik:", ex)
     json.dump(out, open(a.out, "w"), ensure_ascii=False, indent=1)
     print(json.dumps(out, ensure_ascii=False, indent=1)[:6000])
+    if attempted and failed == attempted and not a.manual:
+        # Plik jest zapisany (komunikaty z --keep), ale przebieg ma być czerwony – do tej pory wszystkie źródła mogły
+        # milczeć tygodniami, a akcja była zielona.
+        log(f"::error::żadne źródło nie odpowiedziało ({failed}/{attempted})")
+        return 1
+    return 0
 
 if __name__ == "__main__":
     sys.exit(main())

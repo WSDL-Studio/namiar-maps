@@ -22,9 +22,15 @@ on:
 permissions:
   contents: write
 
+# Dwa przebiegi naraz (ręczny + godzinowy) nadpisywałyby sobie pliki w wydaniu – czekają w kolejce, żaden nie jest ucinany.
+concurrency:
+  group: conditions
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Sezon
         id: season
@@ -33,20 +39,35 @@ jobs:
           if [ "${{ github.event_name }}" = schedule ] && [ "$m" -ge 6 ] && [ "$m" -le 10 ]; then echo on=0 >> "$GITHUB_OUTPUT"; else echo on=1 >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
         if: steps.season.outputs.on == '1'
+      - name: Poprzednie granice regionów
+        # Zapas na awarię regions.avalanches.org: kraj, którego nie uda się pobrać, zostaje z poprzedniego pliku
+        # (tools/conditions.py --keep-regions). Brak poprzedniego pliku (pierwszy przebieg) nie jest błędem.
+        if: steps.season.outputs.on == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download conditions -p avalanche-regions.json -O prev-regions.json || true
       - name: conditions.json
+        id: build
         if: steps.season.outputs.on == '1'
         env:
           MANUAL: ${{ inputs.manual }}
           REGION: ${{ inputs.region }}
         run: |
           args=(--topr --slovakia --gopr --regions avalanche-regions.json --keep "https://github.com/${{ github.repository }}/releases/download/conditions/conditions.json")
+          [ -s prev-regions.json ] && args+=(--keep-regions prev-regions.json)
           if [ -n "$MANUAL" ]; then args+=(--manual "$MANUAL" --region "${REGION:-PL-12}"); fi
-          python3 tools/conditions.py "${args[@]}" conditions.json
+          # Kod wyjścia 1 = żadne źródło nie odpowiedziało; pliki i tak są zapisane i idą do wydania (krok niżej ma always()).
+          python3 tools/conditions.py "${args[@]}" conditions.json || echo "sources_failed=1" >> "$GITHUB_OUTPUT"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"; cat conditions.json >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Wydanie „conditions”
-        if: steps.season.outputs.on == '1'
+        if: steps.season.outputs.on == '1' && hashFiles('conditions.json') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view conditions >/dev/null 2>&1 || gh release create conditions --title "Warunki (komunikaty)" --notes "conditions.json dla aplikacji MudNav – nadpisywany przy każdym komunikacie."
           gh release upload conditions conditions.json avalanche-regions.json --clobber
+      - name: Czerwony przebieg, gdy żadne źródło nie odpowiedziało
+        if: steps.build.outputs.sources_failed == '1'
+        run: |
+          echo "::error::Żadne źródło komunikatów (TOPR, HZS, GOPR) nie odpowiedziało – opublikowano to, co zostało z poprzedniego pliku."
+          exit 1
