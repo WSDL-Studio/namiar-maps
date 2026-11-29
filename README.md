@@ -1,40 +1,72 @@
-# Mapy offline MudNav
+# mudnav-maps – dane dla aplikacji Namiar (MudNav)
 
-Mapy [Mapsforge](https://github.com/mapsforge/mapsforge) z danych OpenStreetMap dla aplikacji MudNav:
-pasma górskie (małe pliki) oraz kraje – Polska (w trzech częściach: południe, środek, północ), Czechy, Słowacja. Budowane co tydzień w czwartek w nocy (przed weekendowymi wyjściami) przez GitHub Actions
-(`.github/workflows/maps.yml`) z wyciągów [Geofabrik](https://download.geofabrik.de) i publikowane w wydaniu
-[`latest`](../../releases/tag/latest) razem z katalogiem `maps.json` (nazwa, rozmiar, SHA-256), z którego korzysta aplikacja.
+Potok danych aplikacji Namiar (nawigacja górska offline, repozytorium `mudnavprod`): mapy offline, kafle grafu tras,
+komunikaty lawinowe, codzienny checker bezpieczeństwa, trasy wzorcowe i strona odbiorcy namiaru. Wszystko buduje
+GitHub Actions z danych OpenStreetMap i publicznych źródeł; aplikacja pobiera wyniki z wydań tego repozytorium.
 
-Regiony: `regions.json`. Ręczne zbudowanie: Actions → „Mapy offline” → Run workflow.
+**Formaty plików i ich odpowiedniki w aplikacji: [FORMATS.md](FORMATS.md)** (zasada: zmiana formatu = podniesienie wersji
+po obu stronach + nowy plik wzorcowy).
+
+## Co powstaje i gdzie leży
+
+| Co | Workflow | Kiedy | Wydanie | Pliki |
+|---|---|---|---|---|
+| Mapy offline Mapsforge: pasma górskie (małe pliki) i kraje – Polska w trzech pasach (południe, środek, północ), Czechy, Słowacja; paczki wysokości do cieniowania | `maps.yml` → `publish.yml` | 1. dnia miesiąca w nocy, po zmianie `regions.json`/narzędzi na `main`, ręcznie | `maps-<przebieg>` (niezmienne adresy, sprzątane po 7 dniach) + `latest` | `*.map`, `*.dem.zip`, katalog `maps.json` |
+| Kafle grafu dróg pieszych dla silnika tras (0,5°, PL/CZ/SK) | `walktiles.yml` | co tydzień (wtorek), ręcznie | `walk-tiles-<przebieg>` (sprzątane po 14 dniach, dwa najnowsze zostają) + katalog w `walk-tiles` | `*.mnwt`, `walk-tiles.json` |
+| Komunikaty lawinowe (TOPR, HZS, GOPR) w postaci do malowania na mapie + granice regionów EAWS | `conditions.yml` | co godzinę w sezonie (listopad–maj), ręcznie z komunikatem testowym | `conditions` | `conditions.json`, `avalanche-regions.json` |
+| Checker bezpieczeństwa: zamknięte szlaki z OSM, stopień lawinowy ze stron, komunikaty parków | `safety.yml` | codziennie 4:17 czasu polskiego | `latest` | `safety.json`, `closures.tsv` |
+| Baza obiektów (szczyty, schroniska, drogowskazy…) – lustro z prywatnego repozytorium aplikacji | `poi-data.yml` w `mudnavprod` | codziennie w nocy | `poi-data` | `pois.tsv.gz`, `trails.tsv.gz`, `poi-data.json` |
+| Trasy wzorcowe BRoutera do porównania z silnikiem tras | `reference.yml` | po zmianie `routing-reference.json`, ręcznie | `routing` | `brouter-reference.zip` |
+| Strona odbiorcy namiaru (mapa w przeglądarce, przycisk „Zainstaluj”) | GitHub Pages z `docs/` | przy każdym push na `main` | – | `docs/namiar/index.html` |
+| Diagnostyka: znaczniki OSM w prostokącie / ubezpieczenia na szlakach | `probe.yml` (pole `kind`) | ręcznie | – | podsumowanie przebiegu |
+
+Regiony map (pasma i kraje, z ramkami): `regions.json` – jedno źródło dla `maps.yml`, `tools/manifest.py` i `safety.py`.
+Źródła checkera: `sources.json`. Ręczne zbudowanie: Actions → wybrany workflow → Run workflow.
+
+## Narzędzia (`tools/`)
+
+Python 3, zależności przypięte w `tools/requirements.txt` (akcje: `pip install -r tools/requirements.txt`); wspólne
+funkcje i stałe formatów w `tools/common.py`. Uruchamiamy z katalogu repozytorium: `python3 tools/<narzędzie>.py …`.
+
+| Narzędzie | Rola |
+|---|---|
+| `trails.py` | szlaki z relacji OSM jako osobne linie `trail_<kolor>=<pas>` (Mapsforge nie zna relacji) |
+| `contours.py` | poziomice z SRTM 1" (`mn_contour`) i odchudzone kafle HGT do cieniowania |
+| `protected.py`, `extra_pois.py`, `water_labels.py`, `buildings.py`, `areas.py` | obszary chronione, pomniki/wodospady/kapliczki, podpisy jezior, odchudzenie budynków i obszarów |
+| `tag_mapping.py` | tag-mapping writera z własnymi znacznikami (patrz FORMATS.md, słownik znaczników) |
+| `manifest.py` | katalog `maps.json` |
+| `walkgraph.py`, `walktiles.py` | graf dróg pieszych z OSM i jego zapis w kaflach MNWT + katalog `walk-tiles.json` |
+| `conditions.py` | komunikaty lawinowe (CAAML) → `conditions.json`, granice regionów → `avalanche-regions.json` |
+| `safety.py` | `safety.json` + `closures.tsv` |
+| `brouter_ref.py`, `hazards_probe.py` | trasy wzorcowe z brouter.de; podgląd znaczników ubezpieczeń |
+
+Akcje złożone w `.github/actions/`: `osm-download` (wyciąg Geofabrik jako artefakt, pobierany raz na przebieg),
+`map-tools` (osmium, osmosis + mapsforge-map-writer, biblioteki Pythona), `release-upload` (wydanie + pliki z `--clobber`).
+
+## Testy
+
+```
+python3 -m pytest tools/tests -q          # albo: for t in tools/tests/test_*.py; do python3 "$t"; done
+node tools/tests/test_namiar_page.js      # strona namiaru: polyline i dopełniacz na wspólnych wektorach
+```
+
+Testy budują pliki prawdziwymi koderami i porównują z plikami wzorcowymi w `tools/tests/fixtures` (kafel MNWT,
+`walk-tiles.json`, `conditions.json`, `closures.tsv`). Te same pliki czytają testy Kotlina w `mudnavprod`.
+Po świadomej zmianie formatu: `python3 tools/tests/test_<x>.py --write` i podniesienie wersji po obu stronach.
+
+## Jak budowane są mapy
+
+Dane OSM z [Geofabrik](https://download.geofabrik.de) (zapasowo openstreetmap.fr) pobierane raz na przebieg. Mapy
+krajów z odchudzonych danych (osmium `tags-filter`): bez samych adresów, zwykłe domy jako obrys bez drobnicy, budynki
+z nazwą lub funkcją (schroniska, kościoły, sklepy) z pełnymi tagami; granice obszarów i obrysy uproszczone o kilka
+metrów. Najpierw w pamięci (`type=ram`), gdy się nie zmieści – na dysku (`type=hd`). Polska w trzech pasach z zakładką
+ok. 10 km, bo w całości nie mieściła się w pamięci. Pasma górskie mają pełne dane, poziomice i publikują się od razu
+po zbudowaniu, nie czekając na kraje. Każda mapa ma komentarz „MudNav” – po nim aplikacja rozpoznaje własne mapy
+(FORMATS.md: pułapka zmiany nazwy).
 
 ## Licencja danych
 
-Dane © współtwórcy OpenStreetMap, udostępnione na licencji [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
-Pliki map są bazą pochodną OSM i podlegają tej samej licencji.
-
-## Codzienny checker bezpieczeństwa
-
-Workflow „Bezpieczeństwo (codziennie)” działa o **4:17 czasu polskiego** (przez cały rok – przed porannymi wyjściami w góry)
-i publikuje w wydaniu `latest`:
-
-- `closures.tsv` – zamknięte odcinki szlaków z OpenStreetMap (zakazy i okresowe zamknięcia `*:conditional`) w pasmach z `regions.json`,
-- `safety.json` – zagrożenie lawinowe (Słowacja z CAAML, TOPR ze strony komunikatu), komunikaty parków narodowych o zamknięciach
-  i obszary, dla których zamknięcia są kompletne.
-
-Aplikacja pobiera oba pliki raz na dobę, gdy ma internet; bez internetu używa ostatnio pobranych. Źródła: `sources.json`.
-
-## Czas budowania
-
-Mapy krajów budowane są z odchudzonych danych (osmium `tags-filter`): bez zwykłych budynków i samych adresów,
-z budynkami, które mają nazwę lub funkcję (schroniska, kościoły, sklepy). Najpierw w pamięci (`type=ram`, szybko),
-a gdy się nie zmieści – na dysku (`type=hd`). Pasma górskie mają pełne dane i publikują się od razu po zbudowaniu.
-
-Polska jest dzielona na trzy pasy (osmium `extract`, zakładka ok. 10 km), bo w całości nie mieściła się w pamięci
-(budowa na dysku trwała prawie 3 h). Czechy i Słowacja w pamięci: ok. 10 min każda.
-
-## Szlaki w mapach offline
-
-Mapsforge nie zna relacji OSM, więc `tools/trails.py` zamienia szlaki (`route=hiking`, kolor z `osmc:symbol`
-albo `colour`) na osobne linie z tagami `trail_red`/`trail_blue`/`trail_green`/`trail_yellow`/`trail_black=yes`
-(te same punkty co droga). `tools/tag_mapping.py` dopisuje te tagi do domyślnego tag-mappingu writera.
-Aplikacja rysuje je stylem `TrailsRenderTheme` (wbudowany styl + linie w kolorach PTTK obok siebie).
+Dane © współtwórcy OpenStreetMap, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) – mapy, kafle grafu
+i zamknięcia są bazą pochodną OSM i podlegają tej samej licencji. Wysokości: SRTM (Terrain Tiles na AWS). Granice
+regionów lawinowych: EAWS, CC0. Komunikaty lawinowe: tylko fakty (stopień, wysokości, wystawy, ważność) z linkiem do
+wydawcy – bez kopiowania treści.
