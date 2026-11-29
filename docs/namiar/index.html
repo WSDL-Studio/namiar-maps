@@ -61,7 +61,7 @@
   if (h.indexOf('2~') === 0) {
     var f = h.split('~').map(function (x) { try { return decodeURIComponent(x.replace(/\+/g, ' ')); } catch (e) { return x; } });
     var ll = (f[1] || '').split(',');
-    q = { la: ll[0], lo: ll[1], e: f[2], a: f[3], t: f[4] ? String(parseInt(f[4], 36)) : '', p: f[5], f: f[6], r: f[7] };
+    q = { la: ll[0], lo: ll[1], e: f[2], a: f[3], t: f[4] ? String(parseInt(f[4], 36)) : '', p: f[5], f: f[6], r: f[7], l: f[8] || '' };
   } else {
     h.split('&').forEach(function (kv) {
       var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' '));
@@ -110,10 +110,26 @@
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
   var here = L.circleMarker([lat, lon], { radius: 9, color: '#1E2212', weight: 2, fillColor: '#FC8C04', fillOpacity: 1 }).addTo(map);
   here.bindTooltip(q.p || 'Nadawca', { permanent: true, direction: 'top', offset: [0, -10] }).openTooltip();
+  // Przebieg szlaku (pole 8, zapis jak Google Encoded Polyline) – ciągła linia; bez niego tylko punkty A, B, C
+  // połączone przerywaną kreską (stare linki).
+  function decodeLine(str) {
+    var out = [], i = 0, la = 0, lo = 0;
+    function next() { var r = 0, sh = 0, b; do { if (i >= str.length) return null; b = str.charCodeAt(i++) - 63; if (b < 0) return null; r |= (b & 0x1f) << sh; sh += 5; } while (b >= 0x20); return (r & 1) ? ~(r >> 1) : (r >> 1); }
+    while (i < str.length) { var da = next(), db = next(); if (da === null || db === null) break; la += da; lo += db; out.push([la / 1e5, lo / 1e5]); }
+    return out;
+  }
   if (q.r) {
-    var pts = q.r.split(';').map(function (s) { var f = s.split(','); return [parseFloat(f[0]), parseFloat(f[1])]; })
+    var pts = q.r.split(';').map(function (s) { var f = s.split(','); return [parseFloat(f[0]), parseFloat(f[1]), f[2] || '']; })
       .filter(function (p) { return isFinite(p[0]) && isFinite(p[1]); });
-    if (pts.length >= 2) { L.polyline(pts, { color: '#FC8C04', weight: 4, dashArray: '8 6' }).addTo(map); map.fitBounds(L.latLngBounds(pts).extend([lat, lon]), { padding: [30, 30] }); }
+    var line = q.l ? decodeLine(q.l) : [];
+    if (line.length >= 2) L.polyline(line, { color: '#FC8C04', weight: 5, opacity: 0.95 }).addTo(map);
+    else if (pts.length >= 2) L.polyline(pts.map(function (p) { return [p[0], p[1]]; }), { color: '#FC8C04', weight: 4, dashArray: '8 6' }).addTo(map);
+    pts.forEach(function (p, i) {
+      L.circleMarker([p[0], p[1]], { radius: 7, color: '#1E2212', weight: 2, fillColor: '#2F5D3A', fillOpacity: 1 }).addTo(map)
+        .bindTooltip(String.fromCharCode(65 + i) + (p[2] ? ' · ' + p[2] : ''), { direction: 'top', offset: [0, -8] });
+    });
+    var all = (line.length >= 2 ? line : pts.map(function (p) { return [p[0], p[1]]; }));
+    if (all.length >= 2) map.fitBounds(L.latLngBounds(all).extend([lat, lon]), { padding: [30, 30] });
   }
   if (navigator.geolocation) navigator.geolocation.getCurrentPosition(function (p) {
     var a = p.coords.latitude * Math.PI / 180, b = lat * Math.PI / 180, dl = (lon - p.coords.longitude) * Math.PI / 180;
@@ -122,7 +138,8 @@
     var brg = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
     document.getElementById('dist').textContent = d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1).replace('.', ',') + ' km';
     document.getElementById('bear').textContent = Math.round(brg) + '°';
-    L.circleMarker([p.coords.latitude, p.coords.longitude], { radius: 6, color: '#fff', weight: 2, fillColor: '#2F5D3A', fillOpacity: 1 }).addTo(map).bindTooltip('Ty');
+    L.circleMarker([p.coords.latitude, p.coords.longitude], { radius: 6, color: '#fff', weight: 2, fillColor: '#2F5D3A', fillOpacity: 1 }).addTo(map)
+      .bindTooltip('Ty (Twój telefon)', { permanent: true, direction: 'bottom', offset: [0, 8] }).openTooltip();
     map.fitBounds(L.latLngBounds([[lat, lon], [p.coords.latitude, p.coords.longitude]]), { padding: [40, 40] });
   }, function () {}, { timeout: 8000 });
 })();
