@@ -101,6 +101,8 @@ Zmiana `generated` czyści pamięć podręczną kafli w telefonie. Wersje starsz
 - `bbox` **wymagany** (bez niego wpis jest odrzucany) – suma ramek regionów albo ramka ręczna (`GOPR_REGIONS`).
 - `level` 1–5 wg `common.LEVELS` (`low`…`very_high`); `minM`/`maxM` w metrach, `null` = bez granicy; „treeline” z CAAML
   zamieniane na `treelineM` (`TREELINE` w `conditions.py`, domyślnie 1500 m).
+- `country` – kod kraju (`PL`, `SK`, `CZ`) z identyfikatora regionu EAWS; aplikacja ogranicza nim cieniowanie stoków do kraju, gdy brak granic mikroregionów (od 30.11.2026).
+
 - `aspects` – podzbiór `N NE E SE S SW W NW` w tej kolejności; `all` → wszystkie.
 - `publisher` ∈ `TOPR`, `GOPR`, `HZS`, `HSCR` (funkcje aplikacji wymagają zgody każdego wydawcy osobno).
 - `validUntil` po przekroczeniu → komunikat nieaktywny; `--keep` zachowuje ważne komunikaty regionów, których w tym

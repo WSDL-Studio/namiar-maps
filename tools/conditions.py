@@ -162,7 +162,10 @@ def bulletins_of(doc):
     return []
 
 def entry(region, publisher, source, url, name, rids, reg, b, bbox=None, summary=None):
+    # "country": kod kraju z identyfikatora regionu EAWS (PL-12 → PL) – aplikacja ogranicza nim cieniowanie stoków,
+    # gdy brak granic mikroregionów; wcześniej pole nie było zapisywane (audyt 30.11).
     return {"region": region, "publisher": publisher, "source": source, "url": url, "name": name, "regions": rids,
+            "country": (rids[0][:2] if rids else region[:2]).upper(),
             "bbox": bbox or union_bbox([reg.get(r, {}).get("bbox") for r in rids]), "treelineM": TREELINE.get(rids[0] if rids else "", 1500),
             **b, **({"summary": summary} if summary else {})}
 

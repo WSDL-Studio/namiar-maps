@@ -11,6 +11,7 @@
    "regions": [
     "PL-12"
    ],
+   "country": "PL",
    "bbox": [
     49.15,
     19.75,
@@ -74,6 +75,7 @@
    "regions": [
     "SK-01"
    ],
+   "country": "SK",
    "bbox": [
     49.0,
     19.9,
