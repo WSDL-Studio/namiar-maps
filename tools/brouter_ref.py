@@ -7,7 +7,8 @@ import json
 import os
 import sys
 import time
-import urllib.request
+
+from common import http_get
 
 URL = 'https://brouter.de/brouter?lonlats={ll}&profile=hiking-mountain&alternativeidx=0&format=geojson'
 
@@ -19,8 +20,7 @@ def main(tests, out):
         ll = '|'.join(f'{lon:.6f},{lat:.6f}' for lat, lon in r['points'])
         for attempt in range(3):
             try:
-                req = urllib.request.Request(URL.format(ll=ll), headers={'User-Agent': 'MudNav-routing-test'})
-                body = urllib.request.urlopen(req, timeout=60).read()
+                body = http_get(URL.format(ll=ll), timeout=60, ua='MudNav-routing-test')
                 open(os.path.join(out, f'{i:02d}.geojson'), 'wb').write(body)
                 props = json.loads(body)['features'][0]['properties']
                 print(f"{i:02d} {r['name']}: {int(props['track-length']) / 1000:.2f} km, ↑{props.get('filtered ascend')} m, "

@@ -30,11 +30,10 @@ import struct
 import sys
 from collections import defaultdict
 
+from common import ONEWAY, ONEWAY_BWD, ONEWAY_FWD  # bity kierunku – lustro w WalkGraph.kt (FORMATS.md)
+
 TILE = 0.5
 NO_ELE = None
-ONEWAY_FWD = 1 << 13
-ONEWAY_BWD = 1 << 14
-ONEWAY = ONEWAY_FWD | ONEWAY_BWD
 
 
 def oriented(edges, e, frm):
@@ -201,8 +200,7 @@ def from_v1(path):
 
 def from_osm(src, s, w, n, e):
     """Wszystkie drogi piesze z pliku (całe drogi, także wystające poza prostokąt – potrzebne do brzegów kafli)."""
-    sys.path.insert(0, os.path.dirname(__file__))
-    from walkgraph import Relations, Ways, Dem  # noqa: E402
+    from walkgraph import Relations, Ways, Dem  # import tutaj: osmium i numpy tylko, gdy czytamy OSM (testy kodera ich nie potrzebują)
     rel = Relations()
     rel.apply_file(src)
     ways = Ways(rel.way_colors(), (-90, -180, 90, 180))

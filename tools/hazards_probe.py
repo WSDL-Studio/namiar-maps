@@ -14,8 +14,8 @@ from collections import Counter, defaultdict
 
 import osmium
 
-SAC = {'hiking': 1, 'mountain_hiking': 2, 'demanding_mountain_hiking': 3, 'alpine_hiking': 4,
-       'demanding_alpine_hiking': 5, 'difficult_alpine_hiking': 6}
+from common import SAC
+
 FOOT = {'path', 'footway', 'steps', 'via_ferrata', 'track', 'ladder'}
 SKIP = ('name', 'source', 'note', 'fixme', 'description', 'wikidata', 'wikipedia', 'osmc:', 'ref', 'operator', 'created_by')
 # Znaczniki, o które pytamy wprost (kandydaci na „łańcuchy / klamry / drabinki / ekspozycja”) – także gdy ich nie ma.

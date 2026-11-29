@@ -13,12 +13,13 @@ import math
 import os
 import subprocess
 import sys
-import urllib.request
 
 import numpy as np
 import osmium
 from contourpy import contour_generator
 from shapely.geometry import LineString
+
+from common import http_get
 
 SRC = 'https://s3.amazonaws.com/elevation-tiles-prod/skadi/{ns}/{ns}{ew}.hgt.gz'
 N1 = 3601          # próbek na stopień + 1 (SRTM 1")
@@ -32,15 +33,11 @@ def tile(lat, lon, cache='dem-cache'):
     if not os.path.exists(path):
         os.makedirs(cache, exist_ok=True)
         url = SRC.format(ns=ns, ew=ew)
-        for attempt in range(4):
-            try:
-                with urllib.request.urlopen(url, timeout=120) as r:
-                    open(path, 'wb').write(gzip.decompress(r.read()))
-                break
-            except Exception as e:  # brak kafla (morze) albo chwilowy błąd sieci
-                if attempt == 3:
-                    print('brak kafla', url, e)
-                    return None, f'{ns}{ew}'
+        try:
+            open(path, 'wb').write(gzip.decompress(http_get(url, timeout=120, retries=4, delay=0)))
+        except Exception as e:  # brak kafla (morze) albo chwilowy błąd sieci
+            print('brak kafla', url, e)
+            return None, f'{ns}{ew}'
     a = np.fromfile(path, dtype='>i2').reshape(N1, N1).astype(np.float32)
     a[a < -500] = 0  # dziury w danych
     return a, f'{ns}{ew}'

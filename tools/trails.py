@@ -14,34 +14,20 @@ import sys
 
 import osmium
 
+from common import simplify as dp
+
 # Uproszczenie linii szlaku (Douglas–Peucker) – ok. 4 m. Szlaki w skałach mają w OSM dziesiątki drobnych zygzaków;
 # linia przesunięta w bok (kilka szlaków obok siebie) robiła na nich kolce zlewające się w czarne plamy.
 TOLERANCE_M = 4.0
 
 
 def simplify(pts, tol=TOLERANCE_M):
-    """pts: [(id, lat, lon)] – zwraca id punktów zostających w linii (pierwszy i ostatni zawsze)."""
+    """pts: [(id, lat, lon)] – zwraca id punktów zostających w linii (pierwszy i ostatni zawsze); common.simplify w metrach."""
     if len(pts) < 3:
         return [p[0] for p in pts]
     lat0 = math.radians(pts[0][1])
     xy = [(p[2] * 111_320 * math.cos(lat0), p[1] * 110_540) for p in pts]
-    keep = [False] * len(pts)
-    keep[0] = keep[-1] = True
-    stack = [(0, len(pts) - 1)]
-    while stack:
-        a, b = stack.pop()
-        (ax, ay), (bx, by) = xy[a], xy[b]
-        dx, dy = bx - ax, by - ay
-        norm = math.hypot(dx, dy) or 1e-9
-        best, idx = 0.0, -1
-        for i in range(a + 1, b):
-            d = abs(dy * (xy[i][0] - ax) - dx * (xy[i][1] - ay)) / norm
-            if d > best:
-                best, idx = d, i
-        if best > tol and idx > 0:
-            keep[idx] = True
-            stack += [(a, idx), (idx, b)]
-    return [p[0] for p, k in zip(pts, keep) if k]
+    return [pts[i][0] for i in dp(xy, tol)]
 
 COLORS = ('red', 'blue', 'green', 'yellow', 'black')
 

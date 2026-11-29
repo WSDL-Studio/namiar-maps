@@ -24,16 +24,13 @@ import os
 import struct
 import sys
 
-import numpy as np
 import osmium
 
-sys.path.insert(0, os.path.dirname(__file__))
-from contours import tile  # noqa: E402  – pobieranie kafli SRTM (wspólne z poziomicami)
-from trails import color   # noqa: E402  – kolor szlaku z osmc:symbol (te same reguły co na mapie)
+from common import ONEWAY_BWD, ONEWAY_FWD, PRIVATE, SAC  # stałe formatu – lustro w WalkGraph.kt (FORMATS.md)
+from contours import tile  # pobieranie kafli SRTM (wspólne z poziomicami)
+from trails import color   # kolor szlaku z osmc:symbol (te same reguły co na mapie)
 
 COLOR_BITS = {'red': 0, 'blue': 1, 'green': 2, 'yellow': 3, 'black': 4}
-SAC = {'hiking': 1, 'mountain_hiking': 2, 'demanding_mountain_hiking': 3, 'alpine_hiking': 4,
-       'demanding_alpine_hiking': 5, 'difficult_alpine_hiking': 6}
 CLASS = {
     'path': 0, 'footway': 0, 'pedestrian': 0, 'bridleway': 0, 'cycleway': 0, 'corridor': 0,
     'steps': 1,
@@ -45,11 +42,8 @@ CLASS = {
     'via_ferrata': 7,
 }
 FOOT_OK = {'yes', 'designated', 'permissive', 'official'}
-ONEWAY_FWD = 1 << 13
-ONEWAY_BWD = 1 << 14
-# Droga prywatna (access=private, foot=private): w grafie z dużą karą – silnik wchodzi na nią tylko przy starcie lub celu
-# (dom na prywatnej uliczce osiedla, np. Widokowa w Wieliczce – ślad właściciela 28.11), nie jako skrót.
-PRIVATE = 1 << 15
+# Bity 13–14 (kierunek) i 15 (PRIVATE – droga prywatna: silnik wchodzi na nią tylko przy starcie lub celu, dom na prywatnej
+# uliczce osiedla, np. Widokowa w Wieliczce – ślad właściciela 28.11, nie jako skrót) – stałe w common.py.
 # „oneway” bez dopisku dotyczy pieszych tylko na drogach pieszych (na ulicy czy drodze rowerowej – pojazdów).
 FOOT_WAYS = {'path', 'footway', 'steps', 'via_ferrata', 'pedestrian', 'corridor'}
 

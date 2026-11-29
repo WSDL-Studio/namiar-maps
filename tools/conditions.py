@@ -19,8 +19,9 @@ Użycie: python3 tools/conditions.py [--topr] [--slovakia] [--gopr] [--regions a
 Format --manual (przykład): {"validUntil":"2026-11-27T20:00:00+01:00","levels":[{"level":2,"minM":1600},{"level":1,"maxM":1600}],
   "problems":[{"type":"wind_slab","minM":"treeline","aspects":"all"}]}
 """
-import argparse, datetime as dt, json, math, sys, urllib.request
-sys.setrecursionlimit(100_000)
+import argparse, datetime as dt, json, sys
+
+from common import LEVELS, http_get, log, simplify  # noqa: F401 – LEVELS używa bulletin()
 
 UA = "MudNav-maps/1.0 (warunki dla aplikacji MudNav)"
 ASPECTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
@@ -45,26 +46,13 @@ GOPR_REGIONS = {
 NAMES = {"PL-12": "Tatry Wysokie i Tatry Zachodnie"}
 
 def http(url):
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=60).read()
-
-def log(*a):
-    print(*a, file=sys.stderr)
+    return http_get(url, timeout=60, ua=UA)
 
 # ------------------------------------------------------------------ granice regionów (EAWS, CC0)
 
-def simplify(pts, tol):
-    """Douglas–Peucker na [lat, lon] (tolerancja w stopniach)."""
-    if len(pts) < 3: return pts
-    a, b = pts[0], pts[-1]
-    dmax, idx = 0.0, 0
-    for i in range(1, len(pts) - 1):
-        p = pts[i]
-        dx, dy = b[1] - a[1], b[0] - a[0]
-        n = math.hypot(dx, dy)
-        d = math.hypot(p[1] - a[1], p[0] - a[0]) if n == 0 else abs(dy * (p[1] - a[1]) - dx * (p[0] - a[0])) / n
-        if d > dmax: dmax, idx = d, i
-    if dmax <= tol: return [a, b]
-    return simplify(pts[:idx + 1], tol)[:-1] + simplify(pts[idx:], tol)
+def simplify_ring(pts, tol):
+    """Douglas–Peucker na [lat, lon] (tolerancja w stopniach) – common.simplify na (lon, lat)."""
+    return [pts[i] for i in simplify([(p[1], p[0]) for p in pts], tol)]
 
 def regions(countries=("PL-12", "PL", "SK", "CZ"), tol=0.0005):
     """id → {"rings": [[[lat, lon], …], …], "bbox": [S, W, N, E]} z GeoJSON EAWS (tylko pierścienie zewnętrzne i otwory)."""
@@ -82,7 +70,7 @@ def regions(countries=("PL-12", "PL", "SK", "CZ"), tol=0.0005):
             for poly in polys:
                 for ring in poly:
                     pts = [[round(lat, 5), round(lon, 5)] for lon, lat in ring]
-                    s = simplify(pts, tol)
+                    s = simplify_ring(pts, tol)
                     if len(s) >= 4: rings.append(s)
             if rid and rings:
                 lats = [p[0] for r in rings for p in r]; lons = [p[1] for r in rings for p in r]
@@ -125,8 +113,6 @@ def tendency(t):
     if isinstance(t, list): t = t[0] if t else None
     if isinstance(t, dict): return t.get("tendencyType")
     return t if isinstance(t, str) else None
-
-LEVELS = {"low": 1, "moderate": 2, "considerable": 3, "high": 4, "very_high": 5}
 
 def bulletin(b, treeline):
     """Jeden biuletyn CAAML (v6 i odmiany TOPR/GOPR) → stopnie, problemy, czasy."""

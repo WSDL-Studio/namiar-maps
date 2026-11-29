@@ -5,18 +5,15 @@
 3. Komunikaty parków narodowych: linki ze stron głównych zawierające słowa kluczowe (zamknięcia, lawiny, oblodzenie).
 Wynik: safety.json + closures.tsv. Każde źródło jest niezależne – błąd jednego nie blokuje reszty.
 """
-import datetime, html, json, re, sys, time, urllib.parse, urllib.request
+import datetime, html, json, re, sys, time, urllib.parse
 
-UA = {"User-Agent": "MudNav-safety-checker/1.0 (+https://github.com/blue-samirai-141/mudnav-maps)"}
+from common import LEVELS, http_get, log  # noqa: F401 – LEVELS używa slovakia()
+
+UA = "MudNav-safety-checker/1.0 (+https://github.com/blue-samirai-141/mudnav-maps)"
 SCALE = 100000
 
 def get(url, data=None, timeout=90):
-    req = urllib.request.Request(url, data=data, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
-
-def log(*a):
-    print(*a, flush=True)
+    return http_get(url, timeout=timeout, ua=UA, data=data).decode("utf-8", "replace")
 
 # ---------------------------------------------------------------- 1. zamknięcia z OSM
 
@@ -111,7 +108,6 @@ out tags geom;"""
 # ---------------------------------------------------------------- 2. lawiny
 
 WORDS = [("bardzo wysokie", 5), ("wysokie", 4), ("znaczne", 3), ("umiarkowane", 2), ("niskie", 1)]
-LEVELS = {"low": 1, "moderate": 2, "considerable": 3, "high": 4, "very_high": 5}
 SK_RANGES = {
     "VYSOKE_TATRY": ["Vysoké Tatry", "Belianske Tatry", "High Tatras"],
     "ZAPADNE_TATRY": ["Západné Tatry", "Western Tatras"],
