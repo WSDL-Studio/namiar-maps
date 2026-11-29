@@ -1,8 +1,9 @@
 name: Kafle tras (silnik MudNav)
 
 # Graf dróg pieszych w kaflach 0,5° (tools/walktiles.py) dla Polski, Czech i Słowacji – miasta, lasy i góry.
-# Aplikacja pobiera kafle swoich map i dociąga brakujące w trakcie liczenia trasy. Wynik w wydaniu „walk-tiles”
-# (pliki *.mnwt + katalog walk-tiles.json z rozmiarami i sumami kontrolnymi).
+# Aplikacja pobiera kafle swoich map i dociąga brakujące w trakcie liczenia trasy. Kafle *.mnwt trafiają do niezmiennego
+# wydania „walk-tiles-<numer przebiegu>” (jak mapy do maps-<przebieg>), a w wydaniu „walk-tiles” leży tylko katalog
+# walk-tiles.json z adresem każdego kafla – aplikacja nie zobaczy kafla, którego suma nie zgadza się z katalogiem.
 on:
   workflow_dispatch:
   schedule:
@@ -103,27 +104,36 @@ jobs:
           pattern: walktiles-*
           path: tiles
           merge-multiple: true
-      - name: Katalog i wydanie „walk-tiles”
+      - name: Wydanie wersji „walk-tiles-<przebieg>” (niezmienne adresy kafli)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: walk-tiles-${{ github.run_number }}
+        run: |
+          ls tiles/*.mnwt | wc -l
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --latest=false \
+            --title "Kafle tras $(date -u +%Y-%m-%d) ($TAG)" \
+            --notes "Jedna wersja kafli grafu dróg pieszych (PL, CZ, SK) – katalog walk-tiles.json wskazuje te adresy, więc kafel zawsze pasuje do sumy kontrolnej. Usuwana po 14 dniach. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
+          ls tiles/*.mnwt | xargs -n 50 gh release upload "$TAG" --clobber
+      - name: Katalog walk-tiles.json (wydanie „walk-tiles”)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: walk-tiles-${{ github.run_number }}
+        run: |
+          # Katalog dopiero, gdy wszystkie kafle są w wydaniu wersji; jego wpisy mają pełny adres (pole url).
+          python3 tools/walktiles.py catalog tiles walk-tiles.json "https://github.com/${{ github.repository }}/releases/download/$TAG"
+          if ! gh release view walk-tiles >/dev/null 2>&1; then
+            gh release create walk-tiles --latest=false --title "Silnik tras MudNav – kafle grafu" \
+              --notes "Katalog walk-tiles.json kafli grafu dróg pieszych (PL, CZ, SK) dla silnika tras MudNav – kafle w wydaniach walk-tiles-<przebieg>. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
+          fi
+          gh release upload walk-tiles walk-tiles.json --clobber
+      - name: Sprzątanie starych wersji
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 - <<'PY'
-          import datetime, hashlib, json, os
-          tiles = []
-          for f in sorted(os.listdir('tiles')):
-              if not f.endswith('.mnwt'):
-                  continue
-              p = os.path.join('tiles', f)
-              tiles.append({'name': f[:-5], 'sizeBytes': os.path.getsize(p),
-                            'sha256': hashlib.sha256(open(p, 'rb').read()).hexdigest()})
-          json.dump({'generated': datetime.date.today().isoformat(), 'tileSize': 0.5, 'tiles': tiles},
-                    open('walk-tiles.json', 'w'), indent=1)
-          print(len(tiles), 'kafli,', sum(t['sizeBytes'] for t in tiles) / 1e6, 'MB')
-          PY
-          if ! gh release view walk-tiles >/dev/null 2>&1; then
-            gh release create walk-tiles --latest=false --title "Silnik tras MudNav – kafle grafu" \
-              --notes "Graf dróg pieszych w kaflach 0,5° (PL, CZ, SK) dla silnika tras MudNav. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
-          fi
-          # Najpierw kafle, na końcu katalog – aplikacja nie zobaczy wpisu bez pliku.
-          ls tiles/*.mnwt | xargs -n 50 gh release upload walk-tiles --clobber
-          gh release upload walk-tiles walk-tiles.json --clobber
+          # Zostają dwie najnowsze wersje i wszystko młodsze niż 14 dni (rozpoczęte pobierania mają czas się dokończyć).
+          cutoff=$(date -u -d '14 days ago' +%s)
+          gh release list --limit 200 --json tagName,createdAt -q '[.[] | select(.tagName | startswith("walk-tiles-"))] | sort_by(.createdAt) | reverse | .[2:] | .[] | "\(.tagName) \(.createdAt)"' | while read -r tag created; do
+            [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ] || continue
+            echo "Usuwam $tag"
+            gh release delete "$tag" --cleanup-tag -y || true
+          done

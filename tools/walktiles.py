@@ -19,11 +19,18 @@ Format pliku <nazwa>.mnwt (cały w gzip), liczby jako varint (bez znaku), warto�
              (pierwszy względem wysokości węzła a; brak wysokości = 0)
   brzegowe:  varint węzeł, varint liczbaKafli, dla każdego zz ΔlatIdx, zz ΔlonIdx
 
+Katalog walk-tiles.json (tryb `catalog`): {"generated": "RRRR-MM-DD", "tileSize": 0.5, "tiles": [{"name", "sizeBytes",
+"sha256", "url"}]} – `url` to niezmienny adres kafla w wydaniu walk-tiles-<przebieg> (aplikacja woli go od adresu
+w wydaniu „walk-tiles”, gdzie leży tylko katalog) – patrz FORMATS.md.
+
 Użycie:
   python3 walktiles.py osm wejście.osm.pbf S W N E katalog   – kafle w prostokącie S W N E (wyrównanym do 0,5°)
-  python3 walktiles.py v1 graf.walk.gz katalog               – kafle z grafu walkgraph.py (testy porównawcze)
+  python3 walktiles.py catalog katalog_kafli walk-tiles.json ADRES_WYDANIA [data]
 """
+import datetime
 import gzip
+import hashlib
+import json
 import math
 import os
 import struct
@@ -180,22 +187,17 @@ def encode_tile(t, eids, lat, lon, ele, edges, appears):
     return bytes(buf)
 
 
-def from_v1(path):
-    raw = gzip.open(path).read()
-    assert raw[:4] == b'MNWG'
-    n, e = struct.unpack_from('<ii', raw, 24)
-    lat, lon, ele = [], [], []
-    p = 32
-    for _ in range(n):
-        la, lo, el = struct.unpack_from('<iih', raw, p)
-        p += 10
-        lat.append(la); lon.append(lo); ele.append(None if el == -32768 else el)
-    edges = []
-    for _ in range(e):
-        a, b, fl = struct.unpack_from('<iiH', raw, p)
-        p += 10
-        edges.append((a, b, fl))
-    return lat, lon, ele, edges
+def catalog(tiles_dir, url_base, generated=None):
+    """walk-tiles.json z gotowych kafli: nazwa, rozmiar, SHA-256 i niezmienny adres w wydaniu wersji (url_base/<nazwa>.mnwt)."""
+    tiles = []
+    for f in sorted(os.listdir(tiles_dir)):
+        if not f.endswith('.mnwt'):
+            continue
+        path = os.path.join(tiles_dir, f)
+        tiles.append({'name': f[:-5], 'sizeBytes': os.path.getsize(path),
+                      'sha256': hashlib.sha256(open(path, 'rb').read()).hexdigest(),
+                      'url': url_base.rstrip('/') + '/' + f})
+    return {'generated': generated or datetime.date.today().isoformat(), 'tileSize': TILE, 'tiles': tiles}
 
 
 def from_osm(src, s, w, n, e):
@@ -216,15 +218,16 @@ def from_osm(src, s, w, n, e):
 
 
 def main(argv):
-    if argv[1] == 'v1':
-        lat, lon, ele, edges = from_v1(argv[2])
-        out, only = argv[3], None
-    else:
-        s, w, n, e = (float(x) for x in argv[3:7])
-        lat, lon, ele, edges = from_osm(argv[2], s, w, n, e)
-        out = argv[7]
-        t0, t1 = tile_of(s + 1e-9, w + 1e-9), tile_of(n - 1e-9, e - 1e-9)
-        only = {(a, b) for a in range(t0[0], t1[0] + 1) for b in range(t0[1], t1[1] + 1)}
+    if argv[1] == 'catalog':
+        c = catalog(argv[2], argv[4], argv[5] if len(argv) > 5 else None)
+        json.dump(c, open(argv[3], 'w', encoding='utf-8'), indent=1)
+        print(len(c['tiles']), 'kafli,', sum(t['sizeBytes'] for t in c['tiles']) / 1e6, 'MB')
+        return
+    s, w, n, e = (float(x) for x in argv[3:7])
+    lat, lon, ele, edges = from_osm(argv[2], s, w, n, e)
+    out = argv[7]
+    t0, t1 = tile_of(s + 1e-9, w + 1e-9), tile_of(n - 1e-9, e - 1e-9)
+    only = {(a, b) for a in range(t0[0], t1[0] + 1) for b in range(t0[1], t1[1] + 1)}
     written = build_tiles(lat, lon, ele, edges, out, only)
     total = sum(sz for _, sz in written)
     print(f'kafle: {len(written)}, razem {total / 1e6:.1f} MB (węzłów OSM {len(lat)}, odcinków {len(edges)})')
