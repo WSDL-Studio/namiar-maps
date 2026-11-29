@@ -26,23 +26,10 @@ jobs:
       matrix:
         country: [poland, czech-republic, slovakia]
     steps:
-      - name: Pobranie ${{ matrix.country }}
-        run: |
-          c="${{ matrix.country }}"
-          for i in 1 2 3 4 5 6; do
-            url="https://download.geofabrik.de/europe/$c-latest.osm.pbf"
-            [ $((i % 2)) = 0 ] && url="https://download.openstreetmap.fr/extracts/europe/${c//-/_}-latest.osm.pbf"
-            echo "$(date -u +%T) próba $i: $url"
-            curl -sSfL --retry 2 --retry-all-errors --connect-timeout 30 --speed-limit 100000 --speed-time 60 --max-time 3000 -o "$c.osm.pbf" "$url" && break
-            [ $i = 6 ] && exit 1; sleep 30
-          done
-          ls -la "$c.osm.pbf"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/osm-download
         with:
-          name: osm-${{ matrix.country }}
-          path: ${{ matrix.country }}.osm.pbf
-          retention-days: 1
-          compression-level: 0
+          country: ${{ matrix.country }}
 
   tiles:
     needs: download
@@ -56,9 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Narzędzia
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
-          pip install -q --break-system-packages "osmium>=4" numpy contourpy shapely
+        uses: ./.github/actions/map-tools
       - uses: actions/download-artifact@v4
         with:
           pattern: osm-*
@@ -104,28 +89,26 @@ jobs:
           pattern: walktiles-*
           path: tiles
           merge-multiple: true
+      - name: Data wydania
+        id: d
+        run: echo "today=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Wydanie wersji „walk-tiles-<przebieg>” (niezmienne adresy kafli)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: walk-tiles-${{ github.run_number }}
-        run: |
-          ls tiles/*.mnwt | wc -l
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --latest=false \
-            --title "Kafle tras $(date -u +%Y-%m-%d) ($TAG)" \
-            --notes "Jedna wersja kafli grafu dróg pieszych (PL, CZ, SK) – katalog walk-tiles.json wskazuje te adresy, więc kafel zawsze pasuje do sumy kontrolnej. Usuwana po 14 dniach. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
-          ls tiles/*.mnwt | xargs -n 50 gh release upload "$TAG" --clobber
-      - name: Katalog walk-tiles.json (wydanie „walk-tiles”)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: walk-tiles-${{ github.run_number }}
-        run: |
-          # Katalog dopiero, gdy wszystkie kafle są w wydaniu wersji; jego wpisy mają pełny adres (pole url).
-          python3 tools/walktiles.py catalog tiles walk-tiles.json "https://github.com/${{ github.repository }}/releases/download/$TAG"
-          if ! gh release view walk-tiles >/dev/null 2>&1; then
-            gh release create walk-tiles --latest=false --title "Silnik tras MudNav – kafle grafu" \
-              --notes "Katalog walk-tiles.json kafli grafu dróg pieszych (PL, CZ, SK) dla silnika tras MudNav – kafle w wydaniach walk-tiles-<przebieg>. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
-          fi
-          gh release upload walk-tiles walk-tiles.json --clobber
+        uses: ./.github/actions/release-upload
+        with:
+          tag: walk-tiles-${{ github.run_number }}
+          title: "Kafle tras ${{ steps.d.outputs.today }} (walk-tiles-${{ github.run_number }})"
+          notes: "Jedna wersja kafli grafu dróg pieszych (PL, CZ, SK) – katalog walk-tiles.json wskazuje te adresy, więc kafel zawsze pasuje do sumy kontrolnej. Usuwana po 14 dniach. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
+          files: tiles/*.mnwt
+      - name: Katalog walk-tiles.json
+        # Katalog dopiero, gdy wszystkie kafle są w wydaniu wersji; jego wpisy mają pełny adres (pole url).
+        run: python3 tools/walktiles.py catalog tiles walk-tiles.json "https://github.com/${{ github.repository }}/releases/download/walk-tiles-${{ github.run_number }}"
+      - name: Wydanie „walk-tiles” (tylko katalog)
+        uses: ./.github/actions/release-upload
+        with:
+          tag: walk-tiles
+          title: "Silnik tras MudNav – kafle grafu"
+          notes: "Katalog walk-tiles.json kafli grafu dróg pieszych (PL, CZ, SK) dla silnika tras MudNav – kafle w wydaniach walk-tiles-<przebieg>. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
+          files: walk-tiles.json
       - name: Sprzątanie starych wersji
         env:
           GH_TOKEN: ${{ github.token }}

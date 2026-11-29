@@ -34,8 +34,7 @@ env:
   WRITER: https://repo1.maven.org/maven2/org/mapsforge/mapsforge-map-writer/0.21.0/mapsforge-map-writer-0.21.0-jar-with-dependencies.jar
 
 jobs:
-  # Dane OSM pobierane raz (Geofabrik dławi kilka równoległych pobrań tego samego pliku – wcześniej Polskę pobierały
-  # cztery zadania naraz i pobieranie trwało ponad godzinę). Pozostałe zadania biorą je z artefaktu.
+  # Dane OSM pobierane raz na przebieg (akcja .github/actions/osm-download) – pozostałe zadania biorą je z artefaktu.
   download:
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -44,23 +43,10 @@ jobs:
       matrix:
         country: [poland, czech-republic, slovakia]
     steps:
-      - name: Pobranie ${{ matrix.country }}
-        run: |
-          c="${{ matrix.country }}"
-          for i in 1 2 3 4 5 6; do
-            url="https://download.geofabrik.de/europe/$c-latest.osm.pbf"
-            [ $((i % 2)) = 0 ] && url="https://download.openstreetmap.fr/extracts/europe/${c//-/_}-latest.osm.pbf"
-            echo "$(date -u +%T) próba $i: $url"
-            curl -sSfL --retry 2 --retry-all-errors --connect-timeout 30 --speed-limit 100000 --speed-time 60 --max-time 3000 -o "$c.osm.pbf" "$url" && break
-            [ $i = 6 ] && exit 1; sleep 30
-          done
-          ls -la "$c.osm.pbf"; date -u +%T
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/osm-download
         with:
-          name: osm-${{ matrix.country }}
-          path: ${{ matrix.country }}.osm.pbf
-          retention-days: 1
-          compression-level: 0
+          country: ${{ matrix.country }}
 
   ranges:
     needs: download
@@ -68,13 +54,10 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
-      - name: Narzędzia (osmium, osmosis + mapsforge-map-writer)
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool osmosis
-          mkdir -p ~/.openstreetmap/osmosis/plugins
-          curl -sSfL --retry 3 -o ~/.openstreetmap/osmosis/plugins/mapsforge-map-writer.jar "$WRITER"
-          pip install -q --break-system-packages "osmium>=4" numpy contourpy shapely
-          python3 tools/tag_mapping.py ~/.openstreetmap/osmosis/plugins/mapsforge-map-writer.jar tag-mapping.xml
+      - name: Narzędzia (osmium, osmosis + mapsforge-map-writer, biblioteki Pythona)
+        uses: ./.github/actions/map-tools
+        with:
+          writer-url: ${{ env.WRITER }}
       - uses: actions/download-artifact@v4
         with:
           pattern: osm-*
@@ -178,12 +161,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Narzędzia
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq osmosis osmium-tool
-          mkdir -p ~/.openstreetmap/osmosis/plugins
-          curl -sSfL --retry 3 -o ~/.openstreetmap/osmosis/plugins/mapsforge-map-writer.jar "$WRITER"
-          pip install -q --break-system-packages "osmium>=4" shapely
-          python3 tools/tag_mapping.py ~/.openstreetmap/osmosis/plugins/mapsforge-map-writer.jar tag-mapping.xml
+        uses: ./.github/actions/map-tools
+        with:
+          writer-url: ${{ env.WRITER }}
       - uses: actions/download-artifact@v4
         with:
           name: osm-${{ matrix.geofabrik }}

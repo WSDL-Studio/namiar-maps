@@ -47,13 +47,12 @@ jobs:
         run: python3 tools/safety.py
       - name: Publikacja w wydaniu „latest”
         if: steps.pora.outputs.run == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if ! gh release view latest >/dev/null 2>&1; then
-            gh release create latest --title "Mapy offline MudNav" \
-              --notes "Mapy Mapsforge z OpenStreetMap dla aplikacji MudNav. Dane © współtwórcy OpenStreetMap, licencja ODbL."
-          fi
-          files="safety.json"
-          [ -s closures.tsv ] && files="$files closures.tsv"
-          gh release upload latest $files --clobber
+        uses: ./.github/actions/release-upload
+        with:
+          tag: latest
+          title: "Mapy offline MudNav"
+          notes: "Mapy Mapsforge z OpenStreetMap dla aplikacji MudNav. Dane © współtwórcy OpenStreetMap, licencja ODbL."
+          mark-latest: "true"
+          # closures.tsv bywa pusty (brak zamknięć) – wtedy zostaje poprzedni plik w wydaniu.
+          files: safety.json closures.tsv
+          skip-empty: "true"

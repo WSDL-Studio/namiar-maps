@@ -32,6 +32,7 @@ jobs:
       REGION: ${{ inputs.region }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/map-tools
       - name: Dane Geofabrik
         run: |
           # Pola z formularza sprawdzone, zanim trafią do adresu i poleceń: nazwa regionu to litery/cyfry/-/_//,
@@ -39,7 +40,6 @@ jobs:
           case "$REGION" in *[!A-Za-z0-9/_-]*|"") echo "::error::zła nazwa regionu: $REGION"; exit 1;; esac
           read -r s w n e <<< "$BBOX"
           for v in "$s" "$w" "$n" "$e"; do case "$v" in *[!0-9.-]*|"") echo "::error::zły prostokąt: $BBOX"; exit 1;; esac; done
-          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
           curl -sSfL --retry 3 -o r.osm.pbf "https://download.geofabrik.de/europe/${REGION}-latest.osm.pbf"
           echo "S=$s" >> "$GITHUB_ENV"; echo "W=$w" >> "$GITHUB_ENV"; echo "N=$n" >> "$GITHUB_ENV"; echo "E=$e" >> "$GITHUB_ENV"
       - name: Znaczniki dróg i cieków (kind = osm)
@@ -51,6 +51,5 @@ jobs:
       - name: Ubezpieczenia na szlakach (kind = hazards)
         if: inputs.kind == 'hazards'
         run: |
-          pip install -q --break-system-packages -r tools/requirements.txt
           python3 tools/hazards_probe.py r.osm.pbf "$S" "$W" "$N" "$E" wynik.md
           cat wynik.md >> "$GITHUB_STEP_SUMMARY"

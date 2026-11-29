@@ -1,0 +1,32 @@
+name: Pobranie wyciągu OSM
+description: >
+  Pobiera <kraj>-latest.osm.pbf (Geofabrik, co drugą próbę serwer zapasowy openstreetmap.fr) i odkłada jako artefakt
+  osm-<kraj> na jeden dzień. Dane pobierane raz na przebieg – Geofabrik dławi kilka równoległych pobrań tego samego pliku
+  (wcześniej Polskę pobierały cztery zadania naraz i trwało to ponad godzinę); pozostałe zadania biorą plik z artefaktu.
+inputs:
+  country:
+    description: "Nazwa wyciągu Geofabrik w katalogu europe/ (poland, czech-republic, slovakia)"
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Pobranie ${{ inputs.country }}
+      shell: bash
+      env:
+        COUNTRY: ${{ inputs.country }}
+      run: |
+        c="$COUNTRY"
+        for i in 1 2 3 4 5 6; do
+          url="https://download.geofabrik.de/europe/$c-latest.osm.pbf"
+          [ $((i % 2)) = 0 ] && url="https://download.openstreetmap.fr/extracts/europe/${c//-/_}-latest.osm.pbf"
+          echo "$(date -u +%T) próba $i: $url"
+          curl -sSfL --retry 2 --retry-all-errors --connect-timeout 30 --speed-limit 100000 --speed-time 60 --max-time 3000 -o "$c.osm.pbf" "$url" && break
+          [ $i = 6 ] && exit 1; sleep 30
+        done
+        ls -la "$c.osm.pbf"; date -u +%T
+    - uses: actions/upload-artifact@v4
+      with:
+        name: osm-${{ inputs.country }}
+        path: ${{ inputs.country }}.osm.pbf
+        retention-days: 1
+        compression-level: 0

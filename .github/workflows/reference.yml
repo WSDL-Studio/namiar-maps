@@ -19,14 +19,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Trasy z BRoutera
         run: python3 tools/brouter_ref.py routing-reference.json out/brouter
-      - name: Publikacja (wydanie „routing”)
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Paczka
         run: |
           cp routing-reference.json out/
           (cd out && zip -q -r brouter-reference.zip brouter routing-reference.json)
-          if ! gh release view routing >/dev/null 2>&1; then
-            gh release create routing --latest=false --title "Trasy wzorcowe BRoutera (porównanie silnika tras)" \
-              --notes "brouter-reference.zip: trasy z brouter.de dla zestawu routing-reference.json – do testu WalkReferenceTest w MudNavProd."
-          fi
-          gh release upload routing out/brouter-reference.zip --clobber
+      - name: Publikacja (wydanie „routing”)
+        uses: ./.github/actions/release-upload
+        with:
+          tag: routing
+          title: "Trasy wzorcowe BRoutera (porównanie silnika tras)"
+          notes: "brouter-reference.zip: trasy z brouter.de dla zestawu routing-reference.json – do testu WalkReferenceTest w MudNavProd."
+          files: out/brouter-reference.zip

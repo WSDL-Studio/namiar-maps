@@ -1,0 +1,55 @@
+name: Wydanie i pliki
+description: >
+  Tworzy wydanie GitHub o podanym znaczniku, jeśli go nie ma (tytuł i opis tylko wtedy), i wgrywa pliki z nadpisaniem
+  (--clobber), partiami po 50. Wzorce w „files” są rozwijane (brak dopasowania = nic, nie błąd).
+inputs:
+  tag:
+    description: "Znacznik wydania (latest, conditions, maps-123…)"
+    required: true
+  title:
+    description: "Tytuł – tylko przy tworzeniu wydania"
+    required: true
+  notes:
+    description: "Opis – tylko przy tworzeniu wydania"
+    required: false
+    default: ""
+  files:
+    description: "Pliki do wgrania, rozdzielone spacjami (wzorce dozwolone)"
+    required: true
+  mark-latest:
+    description: "Czy nowe wydanie ma być oznaczone jako „Latest” w GitHubie (false – wydania pomocnicze)"
+    required: false
+    default: "false"
+  skip-empty:
+    description: "true – pliki puste lub nieistniejące są pomijane (np. closures.tsv bez zamknięć); false – błąd"
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Wydanie „${{ inputs.tag }}”
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ inputs.tag }}
+        TITLE: ${{ inputs.title }}
+        NOTES: ${{ inputs.notes }}
+        FILES: ${{ inputs.files }}
+        MARK_LATEST: ${{ inputs.mark-latest }}
+        SKIP_EMPTY: ${{ inputs.skip-empty }}
+      run: |
+        if ! gh release view "$TAG" >/dev/null 2>&1; then
+          latest=(); [ "$MARK_LATEST" = true ] || latest=(--latest=false)
+          gh release create "$TAG" "${latest[@]}" --title "$TITLE" --notes "$NOTES"
+        fi
+        shopt -s nullglob
+        list=()
+        for f in $FILES; do
+          if [ -s "$f" ]; then list+=("$f")
+          elif [ "$SKIP_EMPTY" = true ]; then echo "pomijam pusty/nieistniejący $f"
+          else echo "::error::brak pliku $f"; exit 1
+          fi
+        done
+        [ ${#list[@]} -gt 0 ] || { echo "::error::nic do wgrania"; exit 1; }
+        printf '%s\n' "${list[@]}" | xargs -r -n 50 gh release upload "$TAG" --clobber
+        echo "wgrane do $TAG: ${#list[@]} plików"

@@ -61,11 +61,12 @@ jobs:
           echo '```json' >> "$GITHUB_STEP_SUMMARY"; cat conditions.json >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Wydanie „conditions”
         if: steps.season.outputs.on == '1' && hashFiles('conditions.json') != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view conditions >/dev/null 2>&1 || gh release create conditions --title "Warunki (komunikaty)" --notes "conditions.json dla aplikacji MudNav – nadpisywany przy każdym komunikacie."
-          gh release upload conditions conditions.json avalanche-regions.json --clobber
+        uses: ./.github/actions/release-upload
+        with:
+          tag: conditions
+          title: "Warunki (komunikaty)"
+          notes: "conditions.json dla aplikacji MudNav – nadpisywany przy każdym komunikacie."
+          files: conditions.json avalanche-regions.json
       - name: Czerwony przebieg, gdy żadne źródło nie odpowiedziało
         if: steps.build.outputs.sources_failed == '1'
         run: |
