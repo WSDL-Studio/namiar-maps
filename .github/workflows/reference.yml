@@ -26,7 +26,7 @@ jobs:
           cp routing-reference.json out/
           (cd out && zip -q -r brouter-reference.zip brouter routing-reference.json)
           if ! gh release view routing >/dev/null 2>&1; then
-            gh release create routing --latest=false --title "Silnik tras MudNav – grafy (beta)" \
-              --notes "Grafy dróg pieszych dla nowego silnika tras i trasy wzorcowe BRoutera."
+            gh release create routing --latest=false --title "Trasy wzorcowe BRoutera (porównanie silnika tras)" \
+              --notes "brouter-reference.zip: trasy z brouter.de dla zestawu routing-reference.json – do testu WalkReferenceTest w MudNavProd."
           fi
           gh release upload routing out/brouter-reference.zip --clobber

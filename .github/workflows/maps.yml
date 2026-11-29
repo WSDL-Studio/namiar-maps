@@ -118,13 +118,7 @@ jobs:
               s, w, n, e = r['bbox']
               sub = f"{r['id']}.osm.pbf"
               subprocess.run(['osmium', 'extract', '-b', f'{w},{s},{e},{n}', '--set-bounds', 'all.osm.pbf', '-o', sub, '--overwrite'], check=True)
-              # Graf dróg pieszych dla silnika tras MudNav (out/<id>.walk.gz) – aplikacja pobiera go razem z mapą pasma,
-              # więc trasy liczą się w telefonie bez internetu. Błąd grafu nie blokuje mapy.
-              try:
-                  subprocess.run(['python3', 'tools/walkgraph.py', sub, str(s), str(w), str(n), str(e), f"out/{r['id']}.walk.gz"],
-                                 check=True, timeout=1800)
-              except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as err:
-                  print('::warning::graf tras pominięty dla', r['id'], err)
+              # Graf dróg pieszych dla silnika tras jest osobno, w kaflach (walktiles.yml) – nie per pasmo.
               # Poziomice z danych wysokościowych + odchudzone kafle wysokości do cieniowania w aplikacji (out/<id>.dem.zip).
               # Gdyby dane wysokości były niedostępne, mapa buduje się bez poziomic.
               try:
@@ -148,7 +142,6 @@ jobs:
           path: |
             out/*.map
             out/*.dem.zip
-            out/*.walk.gz
           retention-days: 3
 
   # Lista map krajów z regions.json (jedno źródło prawdy – ta sama lista trafia do katalogu maps.json w tools/manifest.py).

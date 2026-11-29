@@ -7,7 +7,7 @@ się w obu tak samo, więc między obszarami nie powstają szpary.
 
 Bez zmian zostają linie, które są też drogą, torem, rzeką, granicą itp. (mają inne tagi niż obszar) i wody.
 
-Wynik: plik z uproszczonymi liniami i plik z ich numerami (do `osmium removeid`, patrz maps.yml / map-size.yml).
+Wynik: plik z uproszczonymi liniami i plik z ich numerami (do `osmium removeid`, patrz maps.yml).
 Użycie: python3 areas.py wejście.osm.pbf linie.osm.pbf numery.txt
 """
 import os

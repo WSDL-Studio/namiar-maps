@@ -1,6 +1,6 @@
 """Trasy wzorcowe z BRoutera (brouter.de, profil hiking-mountain) do porównania z silnikiem tras MudNav.
 
-Użycie: python3 brouter_ref.py routing-tests.json katalog_wynikowy
+Użycie: python3 brouter_ref.py routing-reference.json katalog_wynikowy
 Dla każdej trasy zapisuje <nr>.geojson (pierwszy wariant BRoutera).
 """
 import json

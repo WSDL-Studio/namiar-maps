@@ -17,6 +17,8 @@ Format (little-endian, cały plik w gzip):
             Zawrat → Kozi Wierch); bez bitów 13–14 – w obie strony. Starsze aplikacje bity ignorują (zgodne wstecz).
 
 Użycie: python3 walkgraph.py wejście.osm.pbf S W N E wynik.walk.gz
+Akcje nie budują już grafów pasm (.walk.gz) – klasy Relations, Ways i Dem oraz flagi odcinka są podstawą kafli
+tools/walktiles.py (format MNWT, FORMATS.md); samodzielne uruchomienie służy testom porównawczym.
 """
 import gzip
 import math
