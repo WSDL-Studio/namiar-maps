@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Namiar</title>
+<meta name="description" content="Ktoś wysłał Ci Namiar – swoją pozycję w górach. Mapa i dojście po szlaku w aplikacji Namiar.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+  :root { --olive:#363C24; --olive-deep:#2B301C; --line:#5F6030; --cream:#EFEED9; --cream-dim:#C9C8AE; --orange:#FC8C04; --ink:#1E2212; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--olive); color:var(--cream); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  #map { height:46vh; min-height:260px; background:#D8D3CB; }
+  main { padding:18px 20px 28px; max-width:520px; margin:0 auto; }
+  .label { font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--orange); font-weight:700; }
+  h1 { margin:4px 0 2px; font-size:28px; line-height:1.1; }
+  .meta { color:var(--cream-dim); font-size:14px; }
+  .tiles { display:grid; grid-template-columns:1.1fr .8fr 1fr; gap:8px; margin:16px 0; }
+  .tile { background:var(--olive-deep); border-radius:10px; padding:10px 12px; }
+  .tile .label { color:var(--cream-dim); }
+  .tile b { display:block; font-size:18px; margin-top:2px; }
+  .promo { display:flex; gap:10px; align-items:center; background:var(--olive-deep); border-radius:12px; padding:12px; margin:8px 0 12px; }
+  .promo img { width:40px; height:40px; border-radius:8px; background:var(--olive); }
+  .promo small { display:block; color:var(--cream-dim); }
+  a.btn { display:block; text-align:center; text-decoration:none; font-weight:700; border-radius:12px; padding:15px; margin-top:10px; }
+  a.primary { background:var(--orange); color:var(--ink); font-size:17px; }
+  a.ghost { color:var(--cream-dim); font-weight:600; font-size:14px; }
+  .warn { color:var(--orange); font-weight:600; font-size:14px; margin-top:8px; }
+  footer { color:var(--cream-dim); font-size:12px; text-align:center; margin-top:22px; }
+  .leaflet-container { font:inherit; }
+</style>
+</head>
+<body>
+<div id="map" role="img" aria-label="Mapa z pozycją nadawcy"></div>
+<main>
+  <div class="label" id="from">Namiar</div>
+  <h1 id="place">Pozycja</h1>
+  <div class="meta" id="meta"></div>
+  <div class="warn" id="stale" hidden>Ten Namiar ma ponad 4 godziny – nadawca mógł już pójść dalej.</div>
+  <div class="tiles">
+    <div class="tile"><span class="label">Dystans</span><b id="dist">–</b></div>
+    <div class="tile"><span class="label">Azymut</span><b id="bear">–</b></div>
+    <div class="tile"><span class="label">Pozycja</span><b id="pos" style="font-size:13px"></b></div>
+  </div>
+  <div class="promo">
+    <img src="../icon-192.png" alt="" onerror="this.style.visibility='hidden'">
+    <div><strong>Idź po szlaku z Namiarem</strong><small>Mapa offline i prowadzenie do nadawcy, także bez zasięgu.</small></div>
+  </div>
+  <a class="btn primary" id="install" href="https://play.google.com/store/apps/details?id=pl.mudnav.app">Zainstaluj Namiar</a>
+  <a class="btn ghost" id="open" href="#">Mam aplikację – otwórz w Namiarze</a>
+  <a class="btn ghost" id="osm" href="#" target="_blank" rel="noopener">Zobacz tylko na mapie (OpenStreetMap)</a>
+  <footer>Namiar to pozycja z chwili wysłania – nie śledzi nikogo. Mapa: © OpenStreetMap contributors.</footer>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+(function () {
+  var q = {};
+  location.hash.replace(/^#/, '').split('&').forEach(function (kv) {
+    var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' '));
+  });
+  var lat = parseFloat(q.la), lon = parseFloat(q.lo);
+  if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180)) { document.getElementById('place').textContent = 'Niepełny link'; return; }
+  var t = parseInt(q.t || '0', 10), age = t ? Math.max(0, Math.round((Date.now() / 1000 - t) / 60)) : null;
+  function gen(n) { // „od Ani” – prosty dopełniacz jak w aplikacji
+    var l = n.toLowerCase();
+    if (n.length < 3) return n;
+    if (/ia$/.test(l)) return n.slice(0, -1);
+    if (/(ka|ga)$/.test(l)) return n.slice(0, -1) + 'i';
+    if (/a$/.test(l)) return n.slice(0, -1) + 'y';
+    if (/ek$/.test(l)) return n.slice(0, -2) + 'ka';
+    if (/eł$/.test(l)) return n.slice(0, -2) + 'ła';
+    if (/[bcdfghjklmnprstwz]$/.test(l)) return n + 'a';
+    return n;
+  }
+  document.getElementById('from').textContent = q.f ? 'Namiar od ' + gen(q.f) : 'Namiar';
+  document.getElementById('place').textContent = q.p || 'Pozycja';
+  var meta = [];
+  if (q.e) meta.push(q.e + ' m');
+  if (age !== null) meta.push(age < 1 ? 'przed chwilą' : age < 60 ? age + ' min temu' : Math.floor(age / 60) + ' h ' + (age % 60) + ' min temu');
+  if (q.a) meta.push('GPS ±' + q.a + ' m');
+  document.getElementById('meta').textContent = meta.join(' · ');
+  if (age !== null && age >= 240) document.getElementById('stale').hidden = false;
+  document.getElementById('pos').textContent = lat.toFixed(5) + '\n' + lon.toFixed(5);
+  document.getElementById('open').href = 'mudnav://namiar?' + location.hash.replace(/^#/, '');
+  document.getElementById('osm').href = 'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lon + '#map=15/' + lat + '/' + lon;
+  var map = L.map('map', { zoomControl: false }).setView([lat, lon], 14);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
+  var here = L.circleMarker([lat, lon], { radius: 9, color: '#1E2212', weight: 2, fillColor: '#FC8C04', fillOpacity: 1 }).addTo(map);
+  here.bindTooltip(q.p || 'Nadawca', { permanent: true, direction: 'top', offset: [0, -10] }).openTooltip();
+  if (q.r) {
+    var pts = q.r.split(';').map(function (s) { var f = s.split(','); return [parseFloat(f[0]), parseFloat(f[1])]; })
+      .filter(function (p) { return isFinite(p[0]) && isFinite(p[1]); });
+    if (pts.length >= 2) { L.polyline(pts, { color: '#FC8C04', weight: 4, dashArray: '8 6' }).addTo(map); map.fitBounds(L.latLngBounds(pts).extend([lat, lon]), { padding: [30, 30] }); }
+  }
+  if (navigator.geolocation) navigator.geolocation.getCurrentPosition(function (p) {
+    var a = p.coords.latitude * Math.PI / 180, b = lat * Math.PI / 180, dl = (lon - p.coords.longitude) * Math.PI / 180;
+    var d = Math.acos(Math.min(1, Math.sin(a) * Math.sin(b) + Math.cos(a) * Math.cos(b) * Math.cos(dl))) * 6371000;
+    var y = Math.sin(dl) * Math.cos(b), x = Math.cos(a) * Math.sin(b) - Math.sin(a) * Math.cos(b) * Math.cos(dl);
+    var brg = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+    document.getElementById('dist').textContent = d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1).replace('.', ',') + ' km';
+    document.getElementById('bear').textContent = Math.round(brg) + '°';
+    L.circleMarker([p.coords.latitude, p.coords.longitude], { radius: 6, color: '#fff', weight: 2, fillColor: '#2F5D3A', fillOpacity: 1 }).addTo(map).bindTooltip('Ty');
+    map.fitBounds(L.latLngBounds([[lat, lon], [p.coords.latitude, p.coords.longitude]]), { padding: [40, 40] });
+  }, function () {}, { timeout: 8000 });
+})();
+</script>
+</body>
+</html>
