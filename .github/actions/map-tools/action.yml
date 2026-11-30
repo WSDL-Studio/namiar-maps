@@ -10,11 +10,16 @@ inputs:
 runs:
   using: composite
   steps:
+    # Python przypięty jak w tests.yml: obraz ubuntu-latest przeszedł 30.11 na 3.14, dla którego osmium i shapely nie mają
+    # gotowych paczek (budowa ze źródeł padała na cmake/geos).
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
     - name: osmium-tool, biblioteki Pythona
       shell: bash
       run: |
         sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
-        pip install -q --break-system-packages -r tools/requirements.txt
+        python -m pip install -q -r tools/requirements.txt
     - name: osmosis + mapsforge-map-writer + tag-mapping.xml
       if: inputs.writer-url != ''
       shell: bash
