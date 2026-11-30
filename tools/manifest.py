@@ -24,6 +24,8 @@ def main(maps_dir, out, merge=None, url_base=None):
                 'id': r['id'], 'name': r['name'], 'kind': kind, 'file': r['id'] + '.map',
                 'sizeBytes': os.path.getsize(path), 'sha256': sha256(path),
                 'bbox': r.get('bbox', []), 'date': today,
+                # Kod kraju dla części kraju – aplikacja składa z nich paczkę „cały kraj ze szlakami”.
+                **({'country': {'poland': 'PL', 'czech-republic': 'CZ', 'slovakia': 'SK'}.get(r.get('geofabrik'), '')} if kind == 'country' else {}),
                 # Niezmienny adres tej wersji (wydanie maps-<przebieg>): rozpoczęte pobieranie dokończy się,
                 # nawet gdy w międzyczasie wyjdą nowe mapy.
                 **({'url': url_base.rstrip('/') + '/' + r['id'] + '.map'} if url_base else {}),
