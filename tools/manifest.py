@@ -19,6 +19,7 @@ def main(maps_dir, out, merge=None, url_base=None):
                 print('brak', path)
                 continue
             dem = os.path.join(maps_dir, r['id'] + '.dem.zip')
+            gz = path + '.gz'
             regions.append({
                 'id': r['id'], 'name': r['name'], 'kind': kind, 'file': r['id'] + '.map',
                 'sizeBytes': os.path.getsize(path), 'sha256': sha256(path),
@@ -26,6 +27,11 @@ def main(maps_dir, out, merge=None, url_base=None):
                 # Niezmienny adres tej wersji (wydanie maps-<przebieg>): rozpoczęte pobieranie dokończy się,
                 # nawet gdy w międzyczasie wyjdą nowe mapy.
                 **({'url': url_base.rstrip('/') + '/' + r['id'] + '.map'} if url_base else {}),
+                # Ta sama mapa spakowana gzip – aplikacja pobiera ją, gdy jest, i rozpakowuje; sizeBytes/sha256 wyżej
+                # dotyczą pliku po rozpakowaniu.
+                **({'gzFile': r['id'] + '.map.gz', 'gzSizeBytes': os.path.getsize(gz), 'gzSha256': sha256(gz),
+                    **({'gzUrl': url_base.rstrip('/') + '/' + r['id'] + '.map.gz'} if url_base else {})}
+                   if os.path.exists(gz) else {}),
                 # Dane wysokości do cieniowania rzeźby terenu (kafle HGT 3" w zipie) – opcjonalne.
                 **({'demFile': r['id'] + '.dem.zip', 'demSizeBytes': os.path.getsize(dem), 'demSha256': sha256(dem),
                     **({'demUrl': url_base.rstrip('/') + '/' + r['id'] + '.dem.zip'} if url_base else {})}

@@ -49,6 +49,47 @@ HUTS = ''.join(
 )
 
 xml = zipfile.ZipFile(sys.argv[1]).read('tag-mapping.xml').decode('utf-8')
+
+# Tagi z domyślnego zestawu, których NIE rysuje styl Namiaru (app/.../mudnav-theme/*.xml) i których aplikacja nie czyta
+# z pliku mapy (opis miejsca SOS: natural=rock/stone/cave_entrance, tourism=attraction/museum, mn_poi; sieć ścieżek:
+# highway=*, trail_*). Szczyty, przełęcze, schroniska i punkty widokowe rysuje nakładka z bazy obiektów (pois.bin),
+# nie plik mapy. Usunięcie ich z mapy nic nie zmienia na ekranie, a odchudza plik (porównanie 30.11: 162 z 372 wpisów).
+# Zostają celowo: area=yes (rozstrzyga wielokąt/linia), natural=coastline/land (morze), building=* (obrysy).
+DROP_POIS = {
+    'aeroway': '*', 'barrier': '*', 'emergency': '*', 'historic': '*', 'leisure': ('slipway',), 'man_made': '*',
+    'mountain_pass': '*', 'place': ('country', 'island', 'islet'), 'power': '*', 'railway': ('level_crossing', 'tram_stop'),
+    'highway': ('mini_roundabout', 'traffic_signals', 'turning_circle'), 'natural': ('peak', 'spring', 'volcano'),
+    'tourism': ('viewpoint', 'picnic_site', 'alpine_hut', 'hostel', 'information'),
+    'amenity': ('fuel', 'charging_station', 'motorcycle_parking', 'drinking_water', 'pharmacy', 'atm', 'bank', 'shelter',
+                'bench', 'bicycle_rental', 'bus_station', 'cinema', 'fountain', 'fire_station', 'grave_yard', 'library',
+                'police', 'post_box', 'post_office', 'recycling', 'telephone', 'theatre', 'townhall', 'toilets'),
+}
+DROP_WAYS = {
+    'admin_level': '*', 'aeroway': '*', 'building:part': '*', 'military': '*', 'sport': '*', 'power': '*',
+    'barrier': ('city_wall', 'fence', 'retaining_wall', 'wall'), 'historic': ('ruins',), 'lock': '*', 'toll': '*',
+    'route': ('ferry',), 'man_made': ('pier',), 'piste:type': ('nordic', 'sled'),
+    'amenity': ('embassy', 'fountain', 'grave_yard', 'swimming_pool', 'theatre', 'toilets'),
+    'landuse': ('brownfield', 'construction', 'factory', 'greenfield', 'landfill', 'military', 'quarry'),
+    'leisure': ('common', 'dog_park', 'swimming_pool', 'track', 'water_park'),
+    'railway': ('disused', 'abandoned', 'miniature', 'monorail', 'platform', 'preserved', 'subway'),
+    'tourism': ('hostel', 'zoo'),
+}
+
+
+def drop_tags(section_xml, drop):
+    """Usuwa z sekcji wpisy <osm-tag …/> wskazane w `drop` ('*' = wszystkie wartości klucza); atrybuty w dowolnej kolejności."""
+    import re
+    def keep(m):
+        attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', m.group(1)))
+        rule = drop.get(attrs.get('key'))
+        if rule is None or (rule != '*' and attrs.get('value') not in rule):
+            return m.group(0)
+        return ''
+    return re.sub(r'[ \t]*<osm-tag\b([^>]*)/>[ \t]*\n?', keep, section_xml)
+
+
+_ways_at = xml.find('<ways>')
+xml = drop_tags(xml[:_ways_at], DROP_POIS) + drop_tags(xml[_ways_at:], DROP_WAYS)
 at = xml.rindex('</tag-mapping>')
 # Przepusty (ciek pod ścieżką, tunnel=culvert) – na mapie rysowane jak mostek; w OSM to częsty sposób oznaczenia
 # kładki nad potokiem (np. park w Swoszowicach). Do tego mosty-kładki i wiadukty. Tylko te, których brak w zestawie

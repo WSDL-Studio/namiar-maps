@@ -116,6 +116,8 @@ jobs:
                               f'bbox={s},{w},{n},{e}', 'type=ram', 'threads=4', 'tag-conf-file=tag-mapping.xml', 'label-position=true',
                               'comment=MudNav - dane (c) OpenStreetMap, ODbL'], check=True)
               subprocess.run(['rm', sub], check=True)
+              # Wersja do pobrania: gzip (−17–19 % zmierzone 30.11); .map zostaje dla starszych aplikacji.
+              subprocess.run(['gzip', '-6', '-k', '-f', f"out/{r['id']}.map"], check=True)
               print(r['id'], 'gotowe')
           PY
           ls -la out
@@ -124,6 +126,7 @@ jobs:
           name: maps-ranges
           path: |
             out/*.map
+            out/*.map.gz
             out/*.dem.zip
           retention-days: 3
 
@@ -227,11 +230,14 @@ jobs:
             write hd
           fi
           echo "Czas budowania: $(( ($(date +%s) - start) / 60 )) min"
+          gzip -6 -k -f out/${{ matrix.id }}.map
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
           name: maps-${{ matrix.id }}
-          path: out/*.map
+          path: |
+            out/*.map
+            out/*.map.gz
           retention-days: 3
 
   # Pasma od razu po zbudowaniu – nie czekają na kraje.

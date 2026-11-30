@@ -167,6 +167,9 @@ highway=path|foot=no	Orla Perć – odcinek zamknięty	4921909,2001639,-29,461,-
   obecny** (bez niego aplikacja nie instaluje kafli tras dla mapy, audyt A2).
 - `file` musi pasować do `^[A-Za-z0-9._-]+\.map$`; `url`/`demUrl` aplikacja przyjmuje tylko z `…/releases/download/maps-`
   i z nazwą pliku na końcu, inaczej składa adres z `latest`. Paczka wysokości (`dem*`) opcjonalna, ≤ 80 MB.
+- `gzFile`/`gzSizeBytes`/`gzSha256`/`gzUrl` (od 30.11): ta sama mapa spakowana gzip (−17–19 %). Aplikacja pobiera
+  `.map.gz`, gdy pola są, sprawdza `gzSha256`, rozpakowuje i sprawdza `sha256`/`sizeBytes` pliku `.map`; bez tych pól
+  pobiera `.map` jak dotąd. W wydaniach są oba pliki.
 - Pola `walkFile`/`walkSizeBytes`/`walkSha256`/`walkUrl` (grafy pasm) nie są już pisane – aplikacja je toleruje.
 - Przy częściowej publikacji (same pasma) wpisy niezbudowanych map przechodzą z poprzedniego katalogu.
 

@@ -51,7 +51,7 @@ jobs:
           tag: ${{ env.TAG }}
           title: "Mapy ${{ steps.d.outputs.today }} (${{ env.TAG }})"
           notes: "Jedna wersja map offline – pobieranie rozpoczęte z tej wersji dokończy się mimo nowszych map. Usuwana po 7 dniach, gdy nikt już jej nie używa. Dane © współtwórcy OpenStreetMap, ODbL."
-          files: maps/*.map maps/*.dem.zip
+          files: maps/*.map maps/*.map.gz maps/*.dem.zip
       - name: Wydanie „latest”
         # Pliki także w „latest” – dla starszych wersji aplikacji (bez adresów wersji w katalogu).
         uses: ./.github/actions/release-upload
@@ -60,7 +60,7 @@ jobs:
           title: "Mapy offline MudNav"
           notes: "Mapy Mapsforge z OpenStreetMap dla aplikacji MudNav. Dane © współtwórcy OpenStreetMap, licencja ODbL."
           mark-latest: "true"
-          files: maps/*.map maps/*.dem.zip maps.json
+          files: maps/*.map maps/*.map.gz maps/*.dem.zip maps.json
       - name: Sprzątanie starych wersji
         env:
           GH_TOKEN: ${{ github.token }}
