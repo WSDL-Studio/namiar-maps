@@ -55,6 +55,11 @@ def main(src, out):
             if b in SMALL or len(o.nodes) < 4 or o.nodes[0].ref != o.nodes[-1].ref or area_m2(o.nodes) < MIN_AREA_M2:
                 small += 1
                 continue
+            # Węzeł bez współrzędnych (budynek na granicy wycinka kraju) – obrys niepełny, pomijamy (30.11: budowa
+            # części Polski padała na InvalidLocationError przy upraszczaniu).
+            if not all(n.location.valid() for n in o.nodes):
+                small += 1
+                continue
             refs = [n.ref for n in o.nodes]
             if SIMPLIFY_M > 0:
                 pts = [(n.ref, n.location.lat, n.location.lon) for n in o.nodes]
