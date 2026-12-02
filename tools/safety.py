@@ -1,7 +1,8 @@
 """Codzienny checker bezpieczeństwa dla MudNav (uruchamiany w GitHub Actions).
 
-1. Zamknięte odcinki szlaków z OSM (Overpass, regiony z regions.json) → closures.tsv (format aplikacji).
-2. Zagrożenie lawinowe: Słowacja (CAAML v6, laviny.sk), TOPR i GOPR Karkonosze (próba odczytu stopnia ze strony).
+Od 2.12 tylko komunikaty parków narodowych (zamknięcia, oblodzenie, wiatrołomy) → safety.json.
+Zamknięcia szlaków: akcja poi-data (wyciąg OSM) → wydanie poi-data; lawiny: tools/conditions.py → conditions.json.
+Funkcje closures()/slovakia()/page_level() zostają do porównań ręcznych (nie są wołane).
 3. Komunikaty parków narodowych: linki ze stron głównych zawierające słowa kluczowe (zamknięcia, lawiny, oblodzenie).
 Wynik: safety.json + closures.tsv. Każde źródło jest niezależne – błąd jednego nie blokuje reszty.
 """
@@ -204,20 +205,10 @@ def announcements(src):
 def main():
     cfg = json.load(open("regions.json", encoding="utf-8"))
     src = json.load(open("sources.json", encoding="utf-8"))
+    # Jedna droga dla każdych danych (2.12, audyt MudNavProd §4): zamknięcia szlaków buduje tylko akcja poi-data
+    # (wyciąg OSM, MudNavProd → wydanie poi-data tutaj), komunikaty lawinowe tylko tools/conditions.py (conditions.json).
+    # safety.json niesie już tylko komunikaty parków; puste pola zostają dla starszych wersji aplikacji.
     result = {"generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "avalanche": [], "announcements": [], "closures": None, "coverage": []}
-    try:
-        # coverage: obszary, w których closures.tsv jest dziś kompletny – tam aplikacja ufa tylko świeżym danym.
-        result["closures"], result["coverage"] = closures(cfg, src)
-    except Exception as ex:
-        log("zamknięcia – pomijam:", ex)
-    try:
-        result["avalanche"] += slovakia(src)
-    except Exception as ex:
-        log("Słowacja – pomijam:", ex)
-    for e in src["avalanche"]:
-        lvl = page_level(e)
-        if lvl:
-            result["avalanche"].append(lvl)
     try:
         result["announcements"] = announcements(src)
     except Exception as ex:

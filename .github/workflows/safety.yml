@@ -45,6 +45,13 @@ jobs:
       - name: Sprawdzenie źródeł
         if: steps.pora.outputs.run == 'true'
         run: python3 tools/safety.py
+      # Starsze wersje aplikacji czytają latest/closures.tsv – podajemy im ten sam plik, co nowym (z wydania poi-data,
+      # wyciąg OSM), zamiast budować drugi z Overpass. Brak pliku w poi-data → w „latest” zostaje poprzedni.
+      - name: Zamknięcia z wydania poi-data (jedno źródło)
+        if: steps.pora.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download poi-data -p closures.tsv --clobber || echo "brak closures.tsv w poi-data – zostaje poprzedni"
       - name: Publikacja w wydaniu „latest”
         if: steps.pora.outputs.run == 'true'
         uses: ./.github/actions/release-upload
