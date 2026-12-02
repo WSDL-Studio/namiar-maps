@@ -173,7 +173,10 @@ def page_level(entry):
 
 # ---------------------------------------------------------------- 3. komunikaty parków
 
-STRONG = ("zamkn", "zamyka", "uzavr", "uzávier", "uzavret", "oblodz", "utrudnie", "wiatroł", "nieprzejezd", "nieprzejść")
+STRONG = (
+    "zamkn", "zamyka", "uzavr", "uzáver", "uzávier", "lavínové nebezpečenstvo",
+    "oblodz", "utrudnie", "wiatroł", "nieprzejezd", "nieprzejść",
+)
 
 def heading(raw):
     """Pierwszy fragment tekstu w linku (nagłówek karty, bez zajawki) – None, gdy za krótki."""

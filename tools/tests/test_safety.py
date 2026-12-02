@@ -1,5 +1,9 @@
 """closures.tsv z zapisu tools/safety.py (encode_rule, encode_coords, relevant) – plik wzorcowy fixtures/closures.tsv,
 czytany też przez test ClosureDataset w MudNavProd (ta sama reguła, nazwa i współrzędne 1e-5° przyrostowo)."""
+import json
+from pathlib import Path
+from unittest.mock import patch
+
 import golden
 from golden import golden as check
 
@@ -50,6 +54,28 @@ def test_short_title():
     assert safety.short_title('Zamknięty szlak na Giewont') == 'Zamknięty szlak na Giewont'
     assert safety.heading('<div><h3>Od 1 grudnia zimowe godziny zamknięcia szlaków</h3><p>Przypominamy, że</p></div>') == 'Od 1 grudnia zimowe godziny zamknięcia szlaków'
     assert safety.heading('<span>Nowe</span>') is None
+
+
+def test_tanap_announcements():
+    config = json.loads((Path(golden.TOOLS).parent / 'sources.json').read_text(encoding='utf-8'))
+    tanap = next(a for a in config['announcements'] if a['source'] == 'TANAP')
+    archive = 'https://www.tanap.sk/category/aktuality/'
+    titles = [
+        ('/od-1-novembra-sa-v-tatranskom-narodnom-parku-zacina-sezonna-uzavera-9441/',
+         'Od 1. novembra sa v Tatranskom národnom parku začína sezónna uzávera'),
+        ('/chodnik/', 'Uzavretý chodník v doline'),
+        ('/laviny/', 'Zvýšené lavínové nebezpečenstvo vo Vysokých Tatrách'),
+    ]
+    page = ''.join(f'<h4><a href="{href}">{title}</a></h4>' for href, title in titles)
+    page += '<a href="/vystava/">Nový náučný chodník pri múzeu</a>'
+    page += '<a href="/kurz/">Lavínový kurz pre návštevníkov</a>'
+    with patch.object(safety, 'get', return_value=page) as fetch:
+        result = safety.announcements({**config, 'announcements': [tanap]})
+    fetch.assert_called_once_with(archive)
+    assert result == [
+        {'source': 'TANAP', 'title': title, 'url': 'https://www.tanap.sk' + href, 'bbox': tanap['bbox']}
+        for href, title in titles
+    ]
 
 
 if __name__ == '__main__':
