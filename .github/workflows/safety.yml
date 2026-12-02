@@ -1,15 +1,12 @@
-name: Bezpieczeństwo (codziennie)
+name: Bezpieczeństwo (co 2 godziny)
 
-# Codziennie o 4:17 czasu polskiego: zamknięte szlaki (OSM), zagrożenie lawinowe i komunikaty parków → safety.json i closures.tsv
-# w wydaniu „latest”. Aplikacja pobiera je raz dziennie (bez internetu – ostatnio pobrane).
+# Co 2 godziny: komunikaty parków narodowych → safety.json w wydaniu „latest” (kilkaset bajtów). Aplikacja sprawdza je
+# co 2 h przy otwartej aplikacji albo prowadzeniu i co 6 h w tle (2.12: nagłe zamknięcie po lawinie nie może czekać doby).
+# Zamknięcia szlaków z OSM: watcher closures-watch.yml (co 3 h) → poi-data w MudNavProd. Repozytorium publiczne – minuty bez limitu.
 on:
   workflow_dispatch:
   schedule:
-    # 4:17 czasu polskiego przez cały rok: zimą (UTC+1) to 3:17 UTC, latem (UTC+2) 2:17 UTC.
-    # Oba wpisy uruchamiają się codziennie; krok „Pora” przepuszcza ten pasujący do czasu zimowego/letniego
-    # (po strefie, nie po godzinie – opóźnione uruchomienie GitHuba nie przepada).
-    - cron: "17 2 * * *"
-    - cron: "17 3 * * *"
+    - cron: "17 */2 * * *"
   push:
     # Tylko main: push z gałęzi roboczej publikował do produkcyjnego wydania „latest” (audyt A3).
     branches: [main]
@@ -28,32 +25,18 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
-      - name: Pora (4:17 w Polsce)
-        id: pora
-        run: |
-          OFF=$(TZ=Europe/Warsaw date +%z)
-          if [ "$OFF" = "+0200" ]; then WANT="17 2 * * *"; else WANT="17 3 * * *"; fi
-          if [ "${{ github.event_name }}" = schedule ] && [ "${{ github.event.schedule }}" != "$WANT" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "Strefa $OFF – właściwa pora to \"$WANT\" UTC, pomijam."
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@v4
-        if: steps.pora.outputs.run == 'true'
       - name: Sprawdzenie źródeł
-        if: steps.pora.outputs.run == 'true'
         run: python3 tools/safety.py
       # Starsze wersje aplikacji czytają latest/closures.tsv – podajemy im ten sam plik, co nowym (z wydania poi-data,
       # wyciąg OSM), zamiast budować drugi z Overpass. Brak pliku w poi-data → w „latest” zostaje poprzedni.
       - name: Zamknięcia z wydania poi-data (jedno źródło)
-        if: steps.pora.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download poi-data -p closures.tsv --clobber || echo "brak closures.tsv w poi-data – zostaje poprzedni"
       - name: Publikacja w wydaniu „latest”
-        if: steps.pora.outputs.run == 'true'
         uses: ./.github/actions/release-upload
         with:
           tag: latest

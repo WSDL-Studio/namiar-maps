@@ -43,6 +43,15 @@ def test_golden_closures():
     check('closures.tsv', '\n'.join(lines()) + '\n')
 
 
+def test_short_title():
+    long = 'Od 1 grudnia zimowe godziny zamknięcia szlaków w Tatrzańskim Parku Narodowym Przypominamy, że od jutra, 1 grudnia, do końca lutego na terenie Tatrzańskiego Parku Narodowego obowiązują'
+    t = safety.short_title(long)
+    assert len(t) <= 141 and t.endswith('…') and t.startswith('Od 1 grudnia zimowe godziny zamknięcia szlaków')
+    assert safety.short_title('Zamknięty szlak na Giewont') == 'Zamknięty szlak na Giewont'
+    assert safety.heading('<div><h3>Od 1 grudnia zimowe godziny zamknięcia szlaków</h3><p>Przypominamy, że</p></div>') == 'Od 1 grudnia zimowe godziny zamknięcia szlaków'
+    assert safety.heading('<span>Nowe</span>') is None
+
+
 if __name__ == '__main__':
     import sys
     golden.run_module(sys.modules[__name__])

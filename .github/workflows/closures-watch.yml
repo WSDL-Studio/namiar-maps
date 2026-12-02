@@ -1,0 +1,57 @@
+name: Watcher zamknięć szlaków (co 3 godziny)
+
+# Co 3 h pyta Overpass o zakazy wejścia na drogach szlaków w pasmach z regions.json (same tagi, kilka KB). Gdy coś się
+# zmieniło od poprzedniego przebiegu, uruchamia akcję poi-data w MudNavProd – ta buduje closures.tsv z wyciągu OSM
+# (jedno źródło zamknięć). Telefony pobierają nowy plik także przez dane komórkowe (ok. 275 KB).
+# Ochrona minut prywatnego MudNavProd: najwyżej raz na 20 h i 4 razy w tygodniu (tools/closures_watch.py).
+#
+# Sekret PROD_DISPATCH_TOKEN: token GitHub (fine-grained) tylko do blue-samirai-141/MudNavProd z uprawnieniem
+# „Actions: Read and write”. Stan watchera: closures-watch.json w wydaniu „latest”.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 */3 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "tools/closures_watch.py"
+      - ".github/workflows/closures-watch.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: closures-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Poprzedni stan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download latest -p closures-watch.json --clobber || echo "brak stanu – pierwszy przebieg"
+      - name: Sprawdzenie zamknięć
+        id: watch
+        run: python3 tools/closures_watch.py
+      - name: Uruchomienie poi-data w MudNavProd
+        if: steps.watch.outputs.dispatch == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PROD_DISPATCH_TOKEN }}
+          REASON: ${{ steps.watch.outputs.reason }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Brak sekretu PROD_DISPATCH_TOKEN – zmiana zamknięć nie trafi do telefonów przed tygodniową budową ($REASON)"
+            exit 1
+          fi
+          gh api -X POST repos/blue-samirai-141/MudNavProd/actions/workflows/poi-data.yml/dispatches -f ref=main
+          echo "Uruchomiono poi-data: $REASON" >> "$GITHUB_STEP_SUMMARY"
+      - name: Zapis stanu
+        uses: ./.github/actions/release-upload
+        with:
+          tag: latest
+          title: "Mapy offline MudNav"
+          files: closures-watch.json

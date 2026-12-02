@@ -175,6 +175,21 @@ def page_level(entry):
 
 STRONG = ("zamkn", "zamyka", "uzavr", "uzávier", "uzavret", "oblodz", "utrudnie", "wiatroł", "nieprzejezd", "nieprzejść")
 
+def heading(raw):
+    """Pierwszy fragment tekstu w linku (nagłówek karty, bez zajawki) – None, gdy za krótki."""
+    for part in re.split(r"<[^>]+>", raw):
+        p = re.sub(r"\s+", " ", html.unescape(part)).strip()
+        if len(p) >= 12:
+            return p
+    return None
+
+def short_title(t, limit=140):
+    """Tytuł do aplikacji: do pierwszego zdania z zajawki albo do [limit] znaków na granicy słowa."""
+    if len(t) <= limit:
+        return t
+    cut = t[:limit].rsplit(" ", 1)[0].rstrip(" ,;:–-")
+    return cut + "…"
+
 def announcements(src):
     out = []
     kw = [k.lower() for k in src["keywords"]]
@@ -187,9 +202,12 @@ def announcements(src):
         found = 0
         for href, title in re.findall(r'<a[^>]+href="([^"#]+)"[^>]*>(.*?)</a>', page, re.I | re.S):
             t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(title))).strip()
-            if len(t) < 12 or len(t) > 200:
+            if len(t) < 12:
                 continue
+            # Karta aktualności = tytuł + zajawka w jednym linku (TPN, 2.12: „Od 1 grudnia zimowe godziny zamknięcia
+            # szlaków…” miało 300 znaków i przepadało). Słowa sprawdzamy w całości, do aplikacji idzie skrót.
             low = t.lower()
+            t = short_title(heading(title) or t)
             if not any(k in low for k in kw) or not any(k in low for k in STRONG):
                 continue
             url = urllib.parse.urljoin(a["url"], href)
