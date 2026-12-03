@@ -20,7 +20,15 @@ on:
       - "regions.json"
       - ".github/workflows/maps.yml"
       - "tools/**"
+      # Narzędzia innych akcji i testy nie zmieniają map (3.12: zmiana conditions.py uruchomiła pełną przebudowę).
       - "!tools/safety.py"
+      - "!tools/conditions.py"
+      - "!tools/closures_watch.py"
+      - "!tools/brouter_ref.py"
+      - "!tools/hazards_probe.py"
+      - "!tools/walkgraph.py"
+      - "!tools/walktiles.py"
+      - "!tools/tests/**"
 
 permissions:
   contents: write
