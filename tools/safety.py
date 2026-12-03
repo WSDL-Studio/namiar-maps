@@ -3,8 +3,10 @@
 Od 2.12 tylko komunikaty parków narodowych (zamknięcia, oblodzenie, wiatrołomy) → safety.json.
 Zamknięcia szlaków: akcja poi-data (wyciąg OSM) → wydanie poi-data; lawiny: tools/conditions.py → conditions.json.
 Funkcje closures()/slovakia()/page_level() zostają do porównań ręcznych (nie są wołane).
-3. Komunikaty parków narodowych: linki ze stron głównych zawierające słowa kluczowe (zamknięcia, lawiny, oblodzenie).
-Wynik: safety.json + closures.tsv. Każde źródło jest niezależne – błąd jednego nie blokuje reszty.
+3. Komunikaty parków (od 3.12: 24 parki i CHKO w PL, CZ i SK; strony z wykazu zweryfikowanego 2–3.12.2026): karty
+„komunikat turystyczny”, listy artykułów, tabele stanu, nagłówki sekcji i RSS. Do aplikacji idzie tylko tytuł, źródło
+i link (bez treści). Odpadają: obiekty (wystawy, muzea, centra informacji), otwarcia, wpisy starsze niż 45 dni
+i okresy, które już minęły. Każde źródło jest niezależne – błąd jednego nie blokuje reszty.
 """
 import datetime, html, json, re, sys, time, urllib.parse
 
@@ -172,11 +174,75 @@ def page_level(entry):
     return None
 
 # ---------------------------------------------------------------- 3. komunikaty parków
+# Źródła i rodzaje stron: sources.json → "announcements" (wykaz zweryfikowany 2–3.12.2026, docs w MudNavProd).
+# Rodzaje stron ("kind"): links – lista artykułów (tytuł w linku), cards – karta „komunikat turystyczny” parków PL (ten sam
+# CMS na *.gov.pl: div.information__item, h4 + treść), headings – sekcje z nagłówkami h3 (AOPK ČR), rows – tabela stanu
+# (KRNAP, wąwozy Slovenskiego raju), rss – kanał RSS (z datą publikacji).
 
+# Słowo zamknięcia / utrudnienia w tytule (PL, CZ, SK) – samo „szlak” czy „chodník” to za mało.
 STRONG = (
-    "zamkn", "zamyka", "uzavr", "uzáver", "uzávier", "lavínové nebezpečenstvo",
-    "oblodz", "utrudnie", "wiatroł", "nieprzejezd", "nieprzejść",
+    "zamkn", "zamyka", "zakaz wstępu", "utrudni", "oblodz", "wiatroł", "nieprzejezd", "nieprzejść", "ślisk", "nieczynn",
+    "uzavř", "uzavír", "zákaz vstupu", "neprůchoz", "omezen", "není povolen", "vyloučení vstupu",
+    "uzavr", "uzáver", "uzávier", "uzatvár", "nepriechod", "obmedzen", "lavínové nebezpečenstvo",
 )
+# Karta „Informacja o warunkach – 25.11.2026”: tytuł bez słowa zamknięcia, liczy się treść.
+CONDITIONS = ("warunk", "podmínk", "podmienk")
+# Nie szlak: obiekty, wystawy, sprawy organizacyjne (Poloniny „uzavretie Informačného strediska”, ŚwPN galeria, PiePN
+# szlak wodny – zamknięcie spływów to nie zamknięcie pieszych szlaków).
+SKIP = (
+    "wystaw", "galeri", "muzeum", "ekspozycj", "konferencj", "parking", "terminal", "ośrod", "sezon turystyczny", "godzin",
+    "pyrotechn", "fajerwerk", "spływ", "szlak wodny", "dyrekcj", "biuro", "splouv", "plavebn", "informačn", "stredisk", "rozhledn", "výstav", "múze", "hrad ",
+    "kurz", "seminár", "otváracích",
+)
+# Ponowne otwarcie / koniec utrudnienia – to nie ostrzeżenie (RPN „Zakończono prace…”, Malá Fatra „opäť otvorené”).
+REOPEN = re.compile(r"ponownie dost|przywrócon|zakończono|otwarcie szlak|opäť otvor|znovu otev|(?<!ne)opět průchoz", re.I)
+MAX_AGE_DAYS = 45
+PER_SOURCE = 6
+
+MONTHS = {}
+for i, names in enumerate((
+    "stycznia ledna januára", "lutego února februára", "marca března marca", "kwietnia dubna apríla", "maja května mája",
+    "czerwca června júna", "lipca července júla", "sierpnia srpna augusta", "września září septembra",
+    "października října októbra", "listopada listopadu novembra", "grudnia prosince decembra"), start=1):
+    for n in names.split():
+        MONTHS[n] = i
+DATE_NUM = re.compile(r"\b(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})")
+DATE_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+DATE_WORD = re.compile(r"\b(\d{1,2})\.?\s+(" + "|".join(MONTHS) + r")\s+(\d{4})", re.I)
+# „16. 9. – 30. 10. 2026”, „1.11.2026 - 14.6.2027”: liczy się koniec okresu.
+RANGE = re.compile(r"\b\d{1,2}\.(?:\s?\d{1,2}\.)?\s?(?:\d{4})?\s*[–-]\s*(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})")
+
+
+def _date(y, m, d):
+    try:
+        return datetime.date(int(y), int(m), int(d))
+    except ValueError:
+        return None
+
+
+def dates(text):
+    """(daty w tekście, końce okresów) – dzień.miesiąc.rok, ISO i z nazwą miesiąca (PL, CZ, SK)."""
+    found = [_date(y, m, d) for d, m, y in DATE_NUM.findall(text)]
+    found += [_date(y, m, d) for y, m, d in DATE_ISO.findall(text)]
+    found += [_date(y, MONTHS[m.lower()], d) for d, m, y in DATE_WORD.findall(text)]
+    ends = [_date(y, m, d) for d, m, y in RANGE.findall(text)]
+    return [x for x in found if x], [x for x in ends if x]
+
+
+def current(item, today, dated=False):
+    """Okres już minął albo wpis starszy niż MAX_AGE_DAYS → False. Bez daty: aktualny (karta komunikatu, tabela stanu),
+    chyba że strona jest archiwum ([dated]: Malá Fatra – stała strona wiosennej uzávery, nagłówek tabeli KRNAP)."""
+    if item.get("date"):
+        return (today - item["date"]).days <= MAX_AGE_DAYS
+    found, ends = dates(item.get("ctx", ""))
+    if dated and not found and not ends:
+        return False
+    if ends:
+        return max(ends) >= today
+    if found:
+        return (today - max(found)).days <= MAX_AGE_DAYS
+    return True
+
 
 def heading(raw):
     """Pierwszy fragment tekstu w linku (nagłówek karty, bez zajawki) – None, gdy za krótki."""
@@ -187,38 +253,138 @@ def heading(raw):
     return None
 
 def short_title(t, limit=140):
-    """Tytuł do aplikacji: do pierwszego zdania z zajawki albo do [limit] znaków na granicy słowa."""
+    """Tytuł do aplikacji: do [limit] znaków na granicy słowa."""
     if len(t) <= limit:
         return t
     cut = t[:limit].rsplit(" ", 1)[0].rstrip(" ,;:–-")
     return cut + "…"
 
-def announcements(src):
+
+def clean(s):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(s))).strip()
+
+
+def text_link(url, text):
+    """Adres z fragmentem tekstu (#:~:text=…): przeglądarka przewija do wiersza, a każdy wiersz tabeli ma własny adres
+    (prowadzenie czyta komunikat raz na adres – dwa wiersze KRNAP z jednej strony to dwa komunikaty)."""
+    words = " ".join(text.split()[:6])
+    return f"{url}#:~:text={urllib.parse.quote(words)}"
+
+
+def strip_noise(page):
+    return re.sub(r"<(script|style|svg|noscript)\b.*?</\1>", " ", page, flags=re.S | re.I)
+
+
+def page_items(page, url, kind, opts=None):
+    """Kandydaci ze strony: {"title", "url", "match" (tu szukamy słów zamknięcia), "body"? (treść karty), "ctx" (do dat),
+    "date"? (RSS)}."""
+    opts = opts or {}
+    page = strip_noise(page)
     out = []
-    kw = [k.lower() for k in src["keywords"]]
+    if kind == "cards":
+        for m in re.finditer(r'class="information__item"\s+id="([^"]*)"(.*?)<h4[^>]*>(.*?)</h4>(.*?)class="information__content[^"]*">(.*?)</div>',
+                             page, re.S):
+            title, body = clean(m.group(3)), clean(m.group(5))
+            out.append({"title": title, "url": f"{url}#{m.group(1)}", "match": title, "body": body, "ctx": title})
+    elif kind == "headings":
+        parts = re.split(r"(<h3\b[^>]*>.*?</h3>)", page, flags=re.S | re.I)
+        for i in range(1, len(parts), 2):
+            title = clean(parts[i])
+            body = clean(parts[i + 1])[:600] if i + 1 < len(parts) else ""
+            anchor = re.search(r'id="([^"]+)"', parts[i])
+            out.append({"title": title, "url": f"{url}#{anchor.group(1)}" if anchor else text_link(url, title), "match": title, "body": body, "ctx": f"{title} {body[:300]}"})
+    elif kind == "rows":
+        tables = re.findall(r"<table\b.*?</table>", page, re.S | re.I)
+        if tables:
+            table = tables[opts.get("table", 0)] if len(tables) > opts.get("table", 0) else ""
+            rows = [[clean(c) for c in re.findall(r"<td\b[^>]*>(.*?)</td>", r, re.S | re.I)]
+                    for r in re.findall(r"<tr\b.*?</tr>", table, re.S | re.I)]
+        else:  # tabela z div (wąwozy Slovenskiego raju: div.flex-table-tr / div.flex-table-td)
+            rows = [[clean(c) for c in re.split(r'<div class="[^"]*-td\b[^"]*">', r)[1:]]
+                    for r in re.split(r'<div class="[^"]*-tr\b[^"]*">', page)[1:]]
+        for cells in rows:
+            cells = [c for c in cells if c and c.lower() not in ("mapa", "map", "zobrazit na mapě")]
+            if len(cells) < 2:
+                continue
+            title = " – ".join(cells)
+            out.append({"title": title, "url": text_link(url, cells[0]), "match": title, "ctx": title})
+    elif kind == "rss":
+        from email.utils import parsedate_to_datetime
+        for it in re.findall(r"<item\b.*?</item>", page, re.S | re.I):
+            t = re.search(r"<title>(.*?)</title>", it, re.S)
+            l = re.search(r"<link>(.*?)</link>", it, re.S)
+            d = re.search(r"<pubDate>(.*?)</pubDate>", it, re.S)
+            if not t or not l:
+                continue
+            title = clean(re.sub(r"<!\[CDATA\[(.*?)\]\]>", r"\1", t.group(1), flags=re.S))
+            try:
+                date = parsedate_to_datetime(d.group(1).strip()).date() if d else None
+            except (TypeError, ValueError):
+                date = None
+            out.append({"title": title, "url": clean(l.group(1)), "match": title, "ctx": title, "date": date})
+    else:  # links
+        href_ok = re.compile(opts["href"]) if opts.get("href") else None
+        prev_end = 0
+        for m in re.finditer(r'<a[^>]+href="([^"#]+)"[^>]*>(.*?)</a>', page, re.I | re.S):
+            href, raw = m.group(1), m.group(2)
+            before, prev_end = page[max(prev_end, m.start() - 400):m.start()], m.end()
+            full = clean(raw)
+            if len(full) < 12 or (href_ok and not href_ok.search(href)):
+                continue
+            # Karta aktualności = tytuł + zajawka w jednym linku (TPN, 2.12: 300 znaków przepadało). Słowa i do aplikacji –
+            # nagłówek (zajawka BdPN „DRODZY TURYŚCI!” mówiła o muzeum). Data wpisu stoi zwykle tuż przed linkiem albo w nim.
+            title = heading(raw) or full
+            ctx = full + " " + clean(before)[-160:]  # tylko tekst od poprzedniego linku – data sąsiada się nie przenosi
+            out.append({"title": title, "url": urllib.parse.urljoin(url, href), "match": title, "ctx": ctx})
+    return out
+
+
+def wanted(item, any_word=False):
+    t = item["title"].lower()
+    if len(t) < 8 or t.rstrip().endswith("?"):  # „Uzavřený Travný?” – objaśnienie, nie komunikat
+        return False
+    if any(s in t for s in SKIP) or REOPEN.search(t):
+        return False
+    if any_word or any(k in item.get("match", t).lower() for k in STRONG):
+        return True
+    body = item.get("body", "").lower()
+    return any(c in t for c in CONDITIONS) and any(k in body for k in STRONG)
+
+
+def pages_of(a):
+    return a.get("pages") or [{"url": a["url"], "kind": "links"}]
+
+
+def announcements(src, today=None):
+    today = today or datetime.date.today()
+    out = []
     for a in src["announcements"]:
-        try:
-            page = get(a["url"])
-        except Exception as ex:
-            log(a["source"], "błąd:", ex)
-            continue
-        found = 0
-        for href, title in re.findall(r'<a[^>]+href="([^"#]+)"[^>]*>(.*?)</a>', page, re.I | re.S):
-            t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(title))).strip()
-            if len(t) < 12:
+        found, seen = 0, set()
+        own = {p["url"].rstrip("/") for p in pages_of(a)}
+        for p in pages_of(a):
+            try:
+                page = get(p["url"])
+            except Exception as ex:
+                log(a["source"], p["url"], "błąd:", ex)
                 continue
-            # Karta aktualności = tytuł + zajawka w jednym linku (TPN, 2.12: „Od 1 grudnia zimowe godziny zamknięcia
-            # szlaków…” miało 300 znaków i przepadało). Słowa sprawdzamy w całości, do aplikacji idzie skrót.
-            low = t.lower()
-            t = short_title(heading(title) or t)
-            if not any(k in low for k in kw) or not any(k in low for k in STRONG):
-                continue
-            url = urllib.parse.urljoin(a["url"], href)
-            if not url.startswith("http"):
-                continue
-            out.append({"source": a["source"], "title": t, "url": url, "bbox": a["bbox"]})
-            found += 1
-            if found >= 5:
+            for it in page_items(page, p["url"], p.get("kind", "links"), p):
+                url = it["url"]
+                kind = p.get("kind", "links")
+                if not url.startswith("http") or (kind == "links" and url.rstrip("/") in own):
+                    continue  # nawigacja („Výstrahy a uzavírky”, „Omezení na cestách”) wskazuje stronę źródła
+                if not wanted(it, p.get("any", False)) or not current(it, today, p.get("dated", False)):
+                    continue
+                # Ten sam komunikat z dwóch stron (karta i aktualności) albo kolejne „Informacja o warunkach – data”:
+                # zostaje pierwszy (najnowszy).
+                key = re.sub(r"[\d\s.,–-]+", " ", it["title"].lower()).strip()
+                if key in seen or url in seen:
+                    continue
+                seen.update((key, url))
+                out.append({"source": a["source"], "title": short_title(it["title"]), "url": url, "bbox": a["bbox"]})
+                found += 1
+                if found >= PER_SOURCE:
+                    break
+            if found >= PER_SOURCE:
                 break
         log(a["source"], "komunikaty:", found)
     return out

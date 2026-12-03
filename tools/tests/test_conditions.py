@@ -65,6 +65,32 @@ def test_golden_conditions():
     check('conditions.json', json.dumps(build(), ensure_ascii=False, indent=1) + '\n')
 
 
+def test_czechia_eaws_archive():
+    """HS ČR z archiwum EAWS: dziś 404 → wczoraj; „nehodnoceno” (brak mainValue) to brak wpisu, nie stopień 1."""
+    import datetime
+    from unittest.mock import patch
+    rated = {'bulletins': [
+        {'regions': [{'regionID': 'CZ-04', 'name': 'Krkonoše'}], 'publicationTime': '2026-02-15T07:31:00+01:00',
+         'validTime': {'startTime': '2026-02-15T07:31:00+01:00', 'endTime': '2026-02-16T07:31:00+01:00'},
+         'dangerRatings': [{'mainValue': 'low'}]},
+        {'regions': [{'regionID': 'CZ-06', 'name': 'Jeseníky'}], 'publicationTime': '2026-02-15T08:44:02+01:00',
+         'dangerRatings': [{}]}]}
+    def http(url):
+        if '2026-02-16' in url:
+            raise OSError('HTTP Error 404: Not Found')
+        assert url.endswith('/2026-02-15/2026-02-15-CZ.json')
+        return json.dumps(rated).encode()
+    with patch.object(c, 'http', side_effect=http):
+        out = c.czechia({}, datetime.date(2026, 2, 16))
+    assert [(e['region'], e['publisher'], e['country'], e['levels'][0]['level']) for e in out] == [('CZ-04', 'HSCR', 'CZ', 1)]
+    assert out[0]['url'].endswith('/krkonose') and out[0]['validUntil'] == '2026-02-16T07:31:00+01:00'
+    with patch.object(c, 'http', side_effect=OSError('offline')):
+        try:
+            c.czechia({}, datetime.date(2026, 2, 16)); assert False
+        except RuntimeError:
+            pass
+
+
 if __name__ == '__main__':
     import sys
     golden.run_module(sys.modules[__name__])

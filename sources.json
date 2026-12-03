@@ -24,7 +24,16 @@
  "announcements": [
   {
    "source": "TPN",
-   "url": "https://tpn.gov.pl/",
+   "pages": [
+    {
+     "url": "https://tpn.gov.pl/komunikat-turystyczny",
+     "kind": "cards"
+    },
+    {
+     "url": "https://tpn.gov.pl/aktualnosci",
+     "kind": "links"
+    }
+   ],
    "bbox": [
     49.17,
     19.75,
@@ -34,7 +43,12 @@
   },
   {
    "source": "TANAP",
-   "url": "https://www.tanap.sk/category/aktuality/",
+   "pages": [
+    {
+     "url": "https://www.tanap.sk/category/aktuality/",
+     "kind": "links"
+    }
+   ],
    "bbox": [
     49.05,
     19.6,
@@ -44,7 +58,16 @@
   },
   {
    "source": "Babiogórski PN",
-   "url": "https://www.bgpn.pl/",
+   "pages": [
+    {
+     "url": "https://bgpn.gov.pl/komunikat-turystyczny",
+     "kind": "cards"
+    },
+    {
+     "url": "https://bgpn.gov.pl/aktualnosci",
+     "kind": "links"
+    }
+   ],
    "bbox": [
     49.55,
     19.45,
@@ -54,7 +77,16 @@
   },
   {
    "source": "Karkonoski PN",
-   "url": "https://kpnmab.pl/",
+   "pages": [
+    {
+     "url": "https://kpn.gov.pl/komunikat-turystyczny",
+     "kind": "cards"
+    },
+    {
+     "url": "https://kpn.gov.pl/aktualnosci",
+     "kind": "links"
+    }
+   ],
    "bbox": [
     50.68,
     15.45,
@@ -64,7 +96,16 @@
   },
   {
    "source": "Bieszczadzki PN",
-   "url": "https://bdpn.gov.pl/",
+   "pages": [
+    {
+     "url": "https://bdpn.gov.pl/komunikat-turystyczny/",
+     "kind": "cards"
+    },
+    {
+     "url": "https://bdpn.gov.pl/aktualnosci/",
+     "kind": "links"
+    }
+   ],
    "bbox": [
     49.02,
     22.4,
@@ -74,7 +115,16 @@
   },
   {
    "source": "Pieniński PN",
-   "url": "https://www.pieninypn.pl/",
+   "pages": [
+    {
+     "url": "https://piepn.gov.pl/komunikat-turystyczny",
+     "kind": "cards"
+    },
+    {
+     "url": "https://piepn.gov.pl/aktualnosci",
+     "kind": "links"
+    }
+   ],
    "bbox": [
     49.38,
     20.3,
@@ -84,28 +134,307 @@
   },
   {
    "source": "Gorczański PN",
-   "url": "https://gorcepn.pl/",
+   "pages": [
+    {
+     "url": "https://gpn.gov.pl/komunikat-turystyczny",
+     "kind": "cards"
+    },
+    {
+     "url": "https://gpn.gov.pl/aktualnosci",
+     "kind": "links"
+    }
+   ],
    "bbox": [
     49.52,
     20.05,
     49.62,
     20.25
    ]
+  },
+  {
+   "source": "Magurski PN",
+   "pages": [
+    {
+     "url": "https://mpn.gov.pl/komunikat-turystyczny",
+     "kind": "cards"
+    },
+    {
+     "url": "https://mpn.gov.pl/aktualnosci",
+     "kind": "links"
+    }
+   ],
+   "bbox": [
+    49.43,
+    21.3,
+    49.62,
+    21.62
+   ]
+  },
+  {
+   "source": "PN Gór Stołowych",
+   "pages": [
+    {
+     "url": "https://pngs.gov.pl/komunikat-turystyczny",
+     "kind": "cards"
+    },
+    {
+     "url": "https://pngs.gov.pl/aktualnosci",
+     "kind": "links"
+    }
+   ],
+   "bbox": [
+    50.38,
+    16.2,
+    50.52,
+    16.5
+   ]
+  },
+  {
+   "source": "Ojcowski PN",
+   "pages": [
+    {
+     "url": "https://opn.gov.pl/komunikat-turystyczny",
+     "kind": "cards"
+    },
+    {
+     "url": "https://opn.gov.pl/aktualnosci",
+     "kind": "links"
+    }
+   ],
+   "bbox": [
+    50.17,
+    19.78,
+    50.24,
+    19.86
+   ]
+  },
+  {
+   "source": "Świętokrzyski PN",
+   "pages": [
+    {
+     "url": "https://swpn.gov.pl/komunikat-turystyczny",
+     "kind": "cards"
+    },
+    {
+     "url": "https://swpn.gov.pl/aktualnosci",
+     "kind": "links"
+    }
+   ],
+   "bbox": [
+    50.83,
+    20.8,
+    50.93,
+    21.1
+   ]
+  },
+  {
+   "source": "Roztoczański PN",
+   "pages": [
+    {
+     "url": "https://rpn.gov.pl/komunikat-turystyczny",
+     "kind": "cards"
+    },
+    {
+     "url": "https://rpn.gov.pl/aktualnosci",
+     "kind": "links"
+    }
+   ],
+   "bbox": [
+    50.53,
+    22.88,
+    50.66,
+    23.1
+   ]
+  },
+  {
+   "source": "KRNAP",
+   "pages": [
+    {
+     "url": "https://www.krnap.cz/navstevnici/info-na-cesty/omezeni-na-cestach/",
+     "kind": "rows",
+     "table": 0,
+     "dated": true
+    }
+   ],
+   "bbox": [
+    50.55,
+    15.35,
+    50.8,
+    16.0
+   ]
+  },
+  {
+   "source": "NP Šumava",
+   "pages": [
+    {
+     "url": "https://www.npsumava.cz/vystrahy-a-uzavirky/",
+     "kind": "links",
+     "href": "/vystraha/",
+     "any": true
+    }
+   ],
+   "bbox": [
+    48.75,
+    13.25,
+    49.25,
+    14.05
+   ]
+  },
+  {
+   "source": "CHKO Jeseníky",
+   "pages": [
+    {
+     "url": "https://jeseniky.aopk.gov.cz/web/chko-jeseniky/aktualni-omezeni",
+     "kind": "headings"
+    }
+   ],
+   "bbox": [
+    49.9,
+    17.0,
+    50.3,
+    17.45
+   ]
+  },
+  {
+   "source": "CHKO Beskydy",
+   "pages": [
+    {
+     "url": "https://beskydy.aopk.gov.cz/aktualni-omezeni",
+     "kind": "headings"
+    }
+   ],
+   "bbox": [
+    49.25,
+    18.05,
+    49.6,
+    18.75
+   ]
+  },
+  {
+   "source": "NP České Švýcarsko",
+   "pages": [
+    {
+     "url": "https://www.npcs.cz/bezpecnost",
+     "kind": "links"
+    }
+   ],
+   "bbox": [
+    50.82,
+    14.2,
+    50.95,
+    14.45
+   ]
+  },
+  {
+   "source": "NAPANT",
+   "pages": [
+    {
+     "url": "https://www.napant.sk/feed/",
+     "kind": "rss"
+    }
+   ],
+   "bbox": [
+    48.75,
+    19.1,
+    49.05,
+    20.3
+   ]
+  },
+  {
+   "source": "NP Malá Fatra",
+   "pages": [
+    {
+     "url": "https://www.npmalafatra.sk/tag/uzavera-chodnikov/",
+     "kind": "links",
+     "dated": true
+    }
+   ],
+   "bbox": [
+    49.1,
+    18.8,
+    49.3,
+    19.2
+   ]
+  },
+  {
+   "source": "NP Veľká Fatra",
+   "pages": [
+    {
+     "url": "https://npvelkafatra.sk/aktuality/",
+     "kind": "links"
+    }
+   ],
+   "bbox": [
+    48.8,
+    18.9,
+    49.1,
+    19.3
+   ]
+  },
+  {
+   "source": "NP Slovenský raj",
+   "pages": [
+    {
+     "url": "https://slovenskyraj.kcorp.sk/sk",
+     "kind": "rows",
+     "table": 0
+    },
+    {
+     "url": "https://www.npslovenskyraj.sk/novinky/",
+     "kind": "links"
+    }
+   ],
+   "bbox": [
+    48.85,
+    20.25,
+    49.0,
+    20.55
+   ]
+  },
+  {
+   "source": "PIENAP",
+   "pages": [
+    {
+     "url": "https://pienap.sk/feed/",
+     "kind": "rss"
+    }
+   ],
+   "bbox": [
+    49.37,
+    20.3,
+    49.44,
+    20.5
+   ]
+  },
+  {
+   "source": "NP Muránska planina",
+   "pages": [
+    {
+     "url": "https://www.npmuranskaplanina.sk/category/pre-navstevnikov/",
+     "kind": "links"
+    }
+   ],
+   "bbox": [
+    48.65,
+    19.85,
+    48.85,
+    20.2
+   ]
+  },
+  {
+   "source": "NP Poloniny",
+   "pages": [
+    {
+     "url": "https://www.nppoloniny.sk/aktuality/",
+     "kind": "links"
+    }
+   ],
+   "bbox": [
+    48.95,
+    22.2,
+    49.1,
+    22.6
+   ]
   }
- ],
- "keywords": [
-  "zamkn",
-  "zamknięt",
-  "szlak",
-  "lawin",
-  "oblodz",
-  "uzavret",
-  "uzáver",
-  "uzávier",
-  "chodník",
-  "lavín",
-  "utrudnie",
-  "oblodzenie",
-  "wiatroł"
  ]
 }

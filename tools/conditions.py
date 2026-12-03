@@ -11,10 +11,12 @@
   HZS   – static.laviny.sk/bulletins/latest/SK_sk_CAAMLv6_2022.json (każdy biuletyn dla swoich mikroregionów SK-xx)
   GOPR  – lawiny.gopr.pl/api/bulletins (Karkonosze PL-01, Babia Góra PL-02, Bieszczady PL-03; Pilsko, Pieniny,
           Śnieżnik – komunikaty opisowe bez stopnia: tylko informacja i link, bez kopiowania treści)
-  HS ČR – nie pobieramy (prognoza do użytku niekomercyjnego, adres JSON zwraca 403) – do czasu zgody.
+  HS ČR – czechia(): archiwum EAWS static.avalanche.report/eaws_bulletins/DATA/DATA-CZ.json (Krkonoše CZ-04, Jeseníky
+          CZ-06; sprawdzone 3.12.2026). Gotowe, ale NIE włączone w conditions.yml: warunki HS – użytek niekomercyjny;
+          flaga --czechia dopiero po zgodzie HS (mail: MudNavProd docs/MAILE_SLUZBY_LAWINOWE.md §5).
 Pokazujemy tylko fakty (stopień, wysokości, wystawy, typ problemu, ważność) i zawsze źródło z linkiem – bez opisów.
 
-Użycie: python3 tools/conditions.py [--topr] [--slovakia] [--gopr] [--regions avalanche-regions.json]
+Użycie: python3 tools/conditions.py [--topr] [--slovakia] [--gopr] [--czechia] [--regions avalanche-regions.json]
                                     [--keep-regions POPRZEDNI-avalanche-regions.json]
                                     [--manual JSON [--region PL-12]] [--keep URL] conditions.json
 Kod wyjścia 1, gdy żadne z włączonych źródeł nie odpowiedziało (plik i tak powstaje – z komunikatem ręcznym i tym, co
@@ -28,7 +30,7 @@ from common import LEVELS, http_get, log, simplify  # noqa: F401 – LEVELS uży
 
 UA = "MudNav-maps/1.0 (warunki dla aplikacji MudNav)"
 ASPECTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
-TREELINE = {"PL-12": 1500, "PL-01": 1250, "PL-02": 1150, "PL-03": 1150}  # domyślnie 1500 (Tatry, Fatra)
+TREELINE = {"PL-12": 1500, "PL-01": 1250, "PL-02": 1150, "PL-03": 1150, "CZ-04": 1250, "CZ-06": 1250}  # domyślnie 1500 (Tatry, Fatra)
 PROBLEMS = {  # typy EAWS → nazwy jak w komunikatach TOPR
     "new_snow": "Świeży śnieg", "wind_slab": "Deski śnieżne utworzone przez wiatr",
     "persistent_weak_layers": "Słabe warstwy w starej pokrywie", "wet_snow": "Mokry śnieg", "gliding_snow": "Śnieg ślizgający się",
@@ -46,7 +48,11 @@ GOPR_REGIONS = {
     "RPPN": (None, "Pieniny", [49.38, 20.33, 49.44, 20.48]),
     "RSSN": (None, "Śnieżnik Kłodzki", [50.17, 16.80, 50.23, 16.90]),
 }
-NAMES = {"PL-12": "Tatry Wysokie i Tatry Zachodnie"}
+NAMES = {"PL-12": "Tatry Wysokie i Tatry Zachodnie", "CZ-04": "Krkonoše", "CZ-06": "Jeseníky"}
+# HS ČR: strona prognozy dla regionu (do przycisku „komunikat”). Warunki HS: użytek niekomercyjny – czechia() nie jest
+# wołane w conditions.yml, dopóki HS nie zgodzi się na użycie (STAN MudNavProd, decyzje p. 13).
+HSCR_PAGES = {"CZ-04": "https://www.horskasluzba.cz/cz/pocasi-na-horach/lavinova-predpoved/krkonose",
+              "CZ-06": "https://www.horskasluzba.cz/cz/pocasi-na-horach/lavinova-predpoved/jeseniky"}
 
 def http(url):
     return http_get(url, timeout=60, ua=UA)
@@ -201,6 +207,30 @@ def slovakia(reg):
             out.append(entry("+".join(rids), "HZS", "HZS (laviny.sk)", "https://www.laviny.sk/", ", ".join(names) or "Słowacja", rids, reg, data))
     return out
 
+def czechia(reg, today=None):
+    """HS ČR (Krkonoše CZ-04, Jeseníky CZ-06) z archiwum EAWS (CAAML; dziś, a gdy jeszcze nie ma – wczoraj).
+    „nehodnoceno” (wydawca: warning_level=6, w EAWS brak mainValue) = brak stopnia → brak wpisu, nie stopień 1.
+    Gdy żaden plik nie odpowiedział, rzuca wyjątek (źródło liczy się jako nieudane w „sources”)."""
+    today = today or dt.date.today()
+    errors = []
+    for d in (today, today - dt.timedelta(days=1)):
+        url = EAWS_ARCHIVE.format(d=d.isoformat(), r="CZ")
+        try:
+            docs = bulletins_of(json.loads(http(url)))
+        except Exception as ex:  # noqa: BLE001 – 404, gdy wydanie z dziś jeszcze nie trafiło do archiwum
+            log("HS ČR", url, ex); errors.append(ex); continue
+        out = []
+        for b in docs:
+            rids = sorted({r.get("regionID") or r.get("regionId") for r in b.get("regions", [])
+                           if str(r.get("regionID") or r.get("regionId") or "") in HSCR_PAGES})
+            if not rids: continue
+            data = bulletin(b, TREELINE.get(rids[0], 1200))
+            if data["levels"]:
+                out.append(entry(rids[0], "HSCR", "Horská služba ČR", HSCR_PAGES[rids[0]], NAMES[rids[0]], rids, reg, data))
+        log("HS ČR z", url, "stopnie:", len(out))
+        return out
+    raise RuntimeError(f"archiwum EAWS dla CZ nie odpowiedziało: {errors[-1]!r}")
+
 def gopr(reg):
     """GOPR: pełne komunikaty (PL-01…03) ze stopniem; rejony opisowe – tylko informacja o komunikacie, bez treści."""
     out = []
@@ -239,6 +269,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--topr", action="store_true"); ap.add_argument("--slovakia", action="store_true"); ap.add_argument("--gopr", action="store_true")
+    ap.add_argument("--czechia", action="store_true")
     ap.add_argument("--manual"); ap.add_argument("--region", default="PL-12")
     ap.add_argument("--regions", help="zapisz granice regionów (avalanche-regions.json)")
     ap.add_argument("--keep", help="poprzedni conditions.json: zostają jego wciąż ważne komunikaty regionów, których teraz nie ma")
@@ -263,7 +294,7 @@ def main():
     if a.manual:
         found += from_manual(json.loads(a.manual), a.region, reg)
     attempted = failed = 0
-    for flag, fn in ((a.topr, topr), (a.slovakia, slovakia), (a.gopr, gopr)):
+    for flag, fn in ((a.topr, topr), (a.slovakia, slovakia), (a.gopr, gopr), (a.czechia, czechia)):
         if not flag: continue
         if fn is topr and any(e["publisher"] == "TOPR" for e in found): continue
         attempted += 1
