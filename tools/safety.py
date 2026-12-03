@@ -355,11 +355,13 @@ def pages_of(a):
     return a.get("pages") or [{"url": a["url"], "kind": "links"}]
 
 
-def announcements(src, today=None):
+def announcements(src, today=None, previous=None):
+    """previous – komunikaty z poprzedniego safety.json: źródło, którego żadna strona nie odpowiedziała (3.12: Šumava
+    – przekroczony czas z runnera GitHuba), zachowuje swoje wpisy zamiast znikać z aplikacji na 2 h."""
     today = today or datetime.date.today()
     out = []
     for a in src["announcements"]:
-        found, seen = 0, set()
+        found, seen, answered = 0, set(), False
         own = {p["url"].rstrip("/") for p in pages_of(a)}
         for p in pages_of(a):
             try:
@@ -367,6 +369,7 @@ def announcements(src, today=None):
             except Exception as ex:
                 log(a["source"], p["url"], "błąd:", ex)
                 continue
+            answered = True
             for it in page_items(page, p["url"], p.get("kind", "links"), p):
                 url = it["url"]
                 kind = p.get("kind", "links")
@@ -386,6 +389,11 @@ def announcements(src, today=None):
                     break
             if found >= PER_SOURCE:
                 break
+        if not answered and previous:
+            kept = [x for x in previous if x.get("source") == a["source"]]
+            out += kept
+            log(a["source"], "bez odpowiedzi – zostają poprzednie:", len(kept))
+            continue
         log(a["source"], "komunikaty:", found)
     return out
 
@@ -396,8 +404,13 @@ def main():
     # (wyciąg OSM, MudNavProd → wydanie poi-data tutaj), komunikaty lawinowe tylko tools/conditions.py (conditions.json).
     # safety.json niesie już tylko komunikaty parków; puste pola zostają dla starszych wersji aplikacji.
     result = {"generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "avalanche": [], "announcements": [], "closures": None, "coverage": []}
+    previous = []
     try:
-        result["announcements"] = announcements(src)
+        previous = json.loads(get("https://github.com/blue-samirai-141/mudnav-maps/releases/download/latest/safety.json", timeout=60)).get("announcements") or []
+    except Exception as ex:
+        log("brak poprzedniego safety.json:", ex)
+    try:
+        result["announcements"] = announcements(src, previous=previous)
     except Exception as ex:
         log("komunikaty – pomijam:", ex)
     json.dump(result, open("safety.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)

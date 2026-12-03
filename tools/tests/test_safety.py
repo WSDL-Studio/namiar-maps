@@ -164,6 +164,20 @@ def test_headings_and_rss():
     assert run([(feed, 'rss', page, {})]) == [('Uzávera Pieninskej cesty', 'https://pienap.sk/uzavera/')]
 
 
+def test_silent_source_keeps_previous():
+    src = {'announcements': [{'source': 'NP Šumava', 'bbox': [0, 0, 1, 1], 'pages': [{'url': 'https://x/', 'kind': 'links'}]},
+                             {'source': 'KRNAP', 'bbox': [0, 0, 1, 1], 'pages': [{'url': 'https://y/', 'kind': 'links'}]}]}
+    old = [{'source': 'NP Šumava', 'title': 'Uzavření trasy Stožec – Nové Údolí', 'url': 'https://x/a', 'bbox': [0, 0, 1, 1]},
+           {'source': 'KRNAP', 'title': 'Stary wpis', 'url': 'https://y/b', 'bbox': [0, 0, 1, 1]}]
+    def get(u, **kw):
+        if u == 'https://x/':
+            raise OSError('timed out')
+        return '<p>brak komunikatów</p>'
+    with patch.object(safety, 'get', side_effect=get):
+        out = safety.announcements(src, today=TODAY, previous=old)
+    assert out == old[:1]  # KRNAP odpowiedział bez komunikatów – stary wpis znika
+
+
 def test_dates():
     assert safety.dates('Informacja o warunkach - 25.11.2026') == ([datetime.date(2026, 11, 25)], [])
     assert safety.dates('29. novembra 2026 i 2 grudnia 2026')[0] == [datetime.date(2026, 11, 29), datetime.date(2026, 12, 2)]
