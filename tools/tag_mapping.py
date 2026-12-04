@@ -64,8 +64,10 @@ DROP_POIS = {
                 'bench', 'bicycle_rental', 'bus_station', 'cinema', 'fountain', 'fire_station', 'grave_yard', 'library',
                 'police', 'post_box', 'post_office', 'recycling', 'telephone', 'theatre', 'townhall', 'toilets'),
 }
+# boundary=administrative/maritime: granic gmin, powiatów i wód terytorialnych styl nie rysuje (zarys krajów ma aplikacja),
+# a przy dużym oddaleniu to większość linii w kaflu (Czechy, poziom 6: 25 tys. z 38 tys.) – kafel czytał je i wyrzucał.
 DROP_WAYS = {
-    'admin_level': '*', 'aeroway': '*', 'building:part': '*', 'military': '*', 'sport': '*', 'power': '*',
+    'admin_level': '*', 'boundary': ('administrative', 'maritime'), 'aeroway': '*', 'building:part': '*', 'military': '*', 'sport': '*', 'power': '*',
     'barrier': ('city_wall', 'fence', 'retaining_wall', 'wall'), 'historic': ('ruins',), 'lock': '*', 'toll': '*',
     'route': ('ferry',), 'man_made': ('pier',), 'piste:type': ('nordic', 'sled'),
     'amenity': ('embassy', 'fountain', 'grave_yard', 'swimming_pool', 'theatre', 'toilets'),
