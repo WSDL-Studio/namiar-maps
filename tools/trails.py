@@ -37,6 +37,26 @@ COLORS = ('red', 'blue', 'green', 'yellow', 'black')
 LANES = ('m4', 'm3', 'm2', 'm1', '0', 'p1', 'p2', 'p3', 'p4')
 
 
+def open_lines(nodes, limit=1900):
+    """Linia szlaku w kawałkach do `limit` odcinków, z których żaden nie jest zamknięty.
+
+    Szlak-pętla (po połączeniu odcinków wraca do punktu wyjścia, np. szlak wokół Brzeska) jako zamknięta droga byłby
+    dla zapisu mapy obszarem: przycina go do kafli, a boki kafli styl rysuje jak szlak – czerwona kratka na mapie
+    (zrzuty właściciela 4.12; ten sam błąd co wcześniej przy poziomicach i granicach parków). Pętlę dzielimy na pół.
+    """
+    out = []
+    for i in range(0, len(nodes) - 1, limit):
+        chunk = nodes[i:i + limit + 1]
+        if len(chunk) < 2:
+            continue
+        if chunk[0] == chunk[-1] and len(chunk) > 3:
+            mid = len(chunk) // 2
+            out += [chunk[:mid + 1], chunk[mid:]]
+        else:
+            out.append(chunk)
+    return out
+
+
 def trail_tags(cols):
     """{trail_kolor: pas} – kolory w stałej kolejności, rozłożone symetrycznie wokół osi drogi."""
     ordered = [c for c in COLORS if c in cols]
@@ -219,12 +239,9 @@ def main(src, out):
     with osmium.SimpleWriter(out, overwrite=True) as w:
         for wid, cols, line, ver, ts in sorted(merged, key=lambda m: m[0]):
             nodes = [p[0] for p in line]  # już uproszczone (dla całego połączonego szlaku byłoby za wolno)
-            for i in range(0, len(nodes) - 1, 1900):
-                chunk = nodes[i:i + 1901]
-                if len(chunk) < 2:
-                    continue
+            for k, chunk in enumerate(open_lines(nodes)):
                 w.add_way(osmium.osm.mutable.Way(
-                    id=OFFSET + wid * 4 + (i // 1900) % 4, version=ver, timestamp=ts, nodes=chunk,
+                    id=OFFSET + wid * 4 + k % 4, version=ver, timestamp=ts, nodes=chunk,
                     # layer=5 (najwyższa warstwa Mapsforge): szlak zawsze nad drogami, także nad mostami i wiaduktami
                     # (droga z layer=1 przykrywała czerwony szlak – wyglądało, jakby znikał i wracał).
                     tags={**trail_tags(cols), 'layer': '5'},
