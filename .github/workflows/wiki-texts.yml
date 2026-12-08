@@ -1,0 +1,86 @@
+name: Opisy z Wikipedii
+
+# Opisy szczytów, schronisk itd. w językach aplikacji (pl, sk, cs, en) – tools/wiki_texts.py. Artykuł w danym języku,
+# a gdy go nie ma – tłumaczenie maszynowe Argos Translate (offline, darmowe). Wynik: wydanie „wiki-texts”
+# (wiki.tsv.gz + opis wersji wiki-texts.json), skąd aplikacja pobiera go przez Wi-Fi i pokazuje opis także bez zasięgu.
+# Raz w tygodniu, dzień po bazie obiektów (poi-data, poniedziałek), albo ręcznie. Tłumaczenia z poprzedniego pliku
+# zostają, dopóki tekst źródłowy się nie zmienił – pełne tłumaczenie robi tylko pierwszy przebieg (repozytorium
+# publiczne – minuty Actions bez limitu, ale zadanie ma limit 6 h; czego nie zdąży, dokończy następny przebieg).
+on:
+  schedule:
+    - cron: "17 3 * * 2"
+  workflow_dispatch:
+    inputs:
+      budget_min:
+        description: "Limit czasu tłumaczeń (minuty)"
+        default: "300"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki-texts
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: .github/workflows/wiki-texts.yml
+      - name: Modele tłumaczeń (pamięć)
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/argos-translate
+          key: argos-1.11.0-pl-sk-cs-en
+      - name: Argos Translate
+        run: |
+          pip install --quiet argostranslate==1.11.0
+          python3 - <<'PY'
+          import argostranslate.package as p
+          pairs = {("pl", "en"), ("en", "pl"), ("sk", "en"), ("en", "sk"), ("cs", "en"), ("en", "cs")}
+          have = {(x.from_code, x.to_code) for x in p.get_installed_packages()}
+          if not pairs <= have:
+              p.update_package_index()
+              for pk in p.get_available_packages():
+                  if (pk.from_code, pk.to_code) in pairs - have:
+                      print("model", pk.from_code, "→", pk.to_code)
+                      p.install_from_path(pk.download())
+          have = {(x.from_code, x.to_code) for x in p.get_installed_packages()}
+          missing = pairs - have
+          assert not missing, f"brak modeli: {missing}"
+          PY
+      - name: Baza obiektów i poprzednie opisy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download poi-data -p pois.tsv.gz --clobber
+          gh release download wiki-texts -p wiki.tsv.gz -O previous.tsv.gz --clobber || echo "pierwszy przebieg – bez poprzednich opisów"
+      - name: Opisy i tłumaczenia
+        run: |
+          prev=""; [ -s previous.tsv.gz ] && prev="--previous previous.tsv.gz"
+          cd tools && python3 wiki_texts.py --pois ../pois.tsv.gz $prev --out ../wiki.tsv.gz --budget-min "${{ inputs.budget_min || '300' }}"
+      - name: Opis wersji (wiki-texts.json)
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, datetime
+          b = open("wiki.tsv.gz", "rb").read()
+          v = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+          json.dump({"version": v, "files": {"wiki.tsv.gz": {"size": len(b), "sha256": hashlib.sha256(b).hexdigest()}}},
+                    open("wiki-texts.json", "w"))
+          print(v, len(b))
+          PY
+      - name: Publikacja w wydaniu wiki-texts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view wiki-texts >/dev/null 2>&1 || gh release create wiki-texts --prerelease --title "Namiar – opisy z Wikipedii" \
+            --notes "Wstępy artykułów Wikipedii o obiektach z bazy (pl, sk, cs, en); brakujące języki – tłumaczenie maszynowe (Argos Translate). Teksty: Wikipedia, CC BY-SA 4.0 – w aplikacji z podpisem i linkiem do artykułu."
+          # Najpierw dane, na końcu opis wersji – telefon nie zobaczy nowej wersji, zanim plik będzie na miejscu.
+          gh release upload wiki-texts wiki.tsv.gz --clobber
+          gh release upload wiki-texts wiki-texts.json --clobber
