@@ -28,6 +28,7 @@ on:
       - "!tools/hazards_probe.py"
       - "!tools/walkgraph.py"
       - "!tools/walktiles.py"
+      - "!tools/wiki_texts.py"
       - "!tools/tests/**"
 
 permissions:

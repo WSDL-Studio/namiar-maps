@@ -37,24 +37,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.local/share/argos-translate
-          key: argos-1.11.0-pl-sk-cs-en
+          key: argos-1.11.0-pl-sk-cs-en-v2
       - name: Argos Translate
+        # Bez zależności: pełna instalacja ciągnie torch i biblioteki CUDA (~5 GB), a potrzebny jest tylko CTranslate2
+        # (Stanzę skrypt zastępuje własnym podziałem na zdania). Sprawdzone lokalnie na Pythonie 3.12 (8.12).
         run: |
-          pip install --quiet argostranslate==1.11.0
-          python3 - <<'PY'
-          import argostranslate.package as p
-          pairs = {("pl", "en"), ("en", "pl"), ("sk", "en"), ("en", "sk"), ("cs", "en"), ("en", "cs")}
-          have = {(x.from_code, x.to_code) for x in p.get_installed_packages()}
-          if not pairs <= have:
-              p.update_package_index()
-              for pk in p.get_available_packages():
-                  if (pk.from_code, pk.to_code) in pairs - have:
-                      print("model", pk.from_code, "→", pk.to_code)
-                      p.install_from_path(pk.download())
-          have = {(x.from_code, x.to_code) for x in p.get_installed_packages()}
-          missing = pairs - have
-          assert not missing, f"brak modeli: {missing}"
-          PY
+          pip install --quiet --no-deps argostranslate==1.11.0
+          pip install --quiet ctranslate2==4.9.2 sentencepiece==0.2.3 sacremoses==0.1.1 minisbd==0.9.5 packaging
+          cd tools && python3 wiki_texts.py --install-models
       - name: Baza obiektów i poprzednie opisy
         env:
           GH_TOKEN: ${{ github.token }}
