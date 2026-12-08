@@ -16,6 +16,7 @@ po obu stronach + nowy plik wzorcowy).
 | Komunikaty lawinowe (TOPR, HZS, GOPR) w postaci do malowania na mapie + granice regionów EAWS | `conditions.yml` | co godzinę w sezonie (listopad–maj), ręcznie z komunikatem testowym | `conditions` | `conditions.json`, `avalanche-regions.json` |
 | Checker bezpieczeństwa: zamknięte szlaki z OSM, stopień lawinowy ze stron, komunikaty parków | `safety.yml` | codziennie 4:17 czasu polskiego | `latest` | `safety.json`, `closures.tsv` |
 | Baza obiektów (szczyty, schroniska, drogowskazy…) – lustro z prywatnego repozytorium aplikacji | `poi-data.yml` w `mudnavprod` | codziennie w nocy | `poi-data` | `pois.tsv.gz`, `trails.tsv.gz`, `poi-data.json` |
+| Opisy z Wikipedii w 4 językach (pl, sk, cs, en): artykuł w danym języku albo tłumaczenie maszynowe Argos Translate (offline, z pamięcią tłumaczeń) | `wiki-texts.yml` | co tydzień (wtorek, po poi-data), ręcznie | `wiki-texts` | `wiki.tsv.gz`, `wiki-texts.json` |
 | Trasy wzorcowe BRoutera do porównania z silnikiem tras | `reference.yml` | po zmianie `routing-reference.json`, ręcznie | `routing` | `brouter-reference.zip` |
 | Strona odbiorcy namiaru (mapa w przeglądarce, przycisk „Zainstaluj”) | GitHub Pages z `docs/` | przy każdym push na `main` | – | `docs/namiar/index.html` |
 | Diagnostyka: znaczniki OSM w prostokącie / ubezpieczenia na szlakach | `probe.yml` (pole `kind`) | ręcznie | – | podsumowanie przebiegu |

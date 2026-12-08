@@ -19,6 +19,7 @@ Czas: ISO 8601 z przesunięciem strefy (`2026-11-27T20:00:00+01:00`). Współrz�
 | Granice regionów | 1 | `avalanche-regions.json`, `conditions` | `tools/conditions.py: regions` | `core/avalanche/AvalancheZones.kt: RegionShapes.parse` | – (dane EAWS) |
 | Bezpieczeństwo | (bez pola) | `safety.json`, `latest` | `tools/safety.py: main` | `core/safety/SafetyFeed.kt: parse` | – |
 | Zamknięcia szlaków | (bez pola) | `closures.tsv`, `latest` | `tools/safety.py: closures` | `core/closures/Closures.kt: ClosureDataset.read` | `fixtures/closures.tsv` |
+| Opisy z Wikipedii | 1 (`# namiar-wiki 1`) | `wiki.tsv.gz`, `wiki-texts` | `tools/wiki_texts.py: write` | `core/poi/WikiTexts.kt: parse` | – (test `test_wiki_texts.py`) |
 | Katalog map | (bez pola) | `maps.json`, `latest` | `tools/manifest.py: main` | `core/maps/MapCatalog.kt: parse` | – |
 | Komentarz „MudNav” w mapie | – | `*.map`, `maps-<przebieg>` + `latest` | `maps.yml` (osmosis `comment=`) | `app/map/OfflineMaps.kt: isMudNavMap` | – |
 | Słownik znaczników mapy | – | `*.map` | `tools/tag_mapping.py`, `trails.py`, `contours.py`, `protected.py`, `extra_pois.py`, `water_labels.py` | `tools/map-style/gen_style.py`, `app/map/TrailsRenderTheme.kt` | – |
@@ -220,3 +221,10 @@ puste – gdy brak, końcowe puste ucięte (`NamiarCode.query` ↔ `index.html`)
 - Dopełniacz imienia („Namiar od Ani”) – te same reguły w tej samej kolejności w `NamiarCode.genitive` i `gen()` na stronie;
   wektory dla obu stron: `tools/tests/namiar-vectors.json` (`node tools/tests/test_namiar_page.js`).
 - Po 4 h (`FRESH_HOURS`) namiar jest „stary” – strona i aplikacja ostrzegają zamiast prowadzić.
+
+## Opisy z Wikipedii (`wiki.tsv.gz`)
+
+Gzip, UTF-8, pierwszy wiersz `# namiar-wiki 1`, potem wiersze `klucz\tjęzyk\trodzaj\ttytuł\ttekst\thash` (posortowane).
+`klucz` – wartość tagu `wikipedia` z bazy obiektów (`pl:Giewont`); `język` – pl/sk/cs/en; `rodzaj` – `n` (artykuł w tym
+języku, `tytuł` = jego tytuł) albo `m` (tłumaczenie maszynowe; `hash` = `źródło:sha1` tekstu źródłowego, `tytuł` = artykuł
+w języku `źródło`). Tekst: wstęp artykułu, jedna linia, do 700 znaków. Czytnik pomija nieznane kolumny i wiersze z `#`.
