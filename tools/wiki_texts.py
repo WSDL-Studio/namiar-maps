@@ -148,21 +148,30 @@ def wiki_fetch(url):
 
 def collect(keys, fetch=wiki_fetch):
     """{klucz: {język: (tytuł, tekst)}} – teksty natywne z Wikipedii."""
-    by_lang = {}
+    by_lang = {}  # język → {tytuł do zapytania: [klucze]}
     for k in keys:
         lang, title = k.split(":", 1)
-        by_lang.setdefault(lang, []).append(title)
+        # „Seznam pramenů#Elektra” – sekcja innego artykułu; jego wstęp opisywałby co innego niż obiekt, więc pomijamy.
+        if title and "#" not in title and "|" not in title:
+            by_lang.setdefault(lang, {}).setdefault(title, []).append(k)
     native = {}
     wanted = {l: {} for l in LANGS}  # język → {tytuł: [klucze]}
     for lang, titles in sorted(by_lang.items()):
         log(f"{lang}: {len(titles)} artykułów")
-        for t, (final, extract, links) in query_all(lang, titles, fetch, with_links=True).items():
-            key = f"{lang}:{t}"
-            if lang in LANGS and extract:
-                native.setdefault(key, {})[lang] = (final, extract)
-            for l, lt in links.items():
-                if l != lang and lt:
-                    wanted[l].setdefault(lt, []).append(key)
+        try:
+            found = query_all(lang, sorted(titles), fetch, with_links=True)
+        except Exception as ex:  # noqa: BLE001
+            if lang in LANGS:
+                raise  # bez własnej Wikipedii wynik byłby niepełny – lepiej zostawić poprzednie wydanie
+            log(f"{lang}: pomijam ({ex})")  # rzadki język albo błędny kod w danych OSM
+            continue
+        for t, (final, extract, links) in found.items():
+            for key in titles[t]:
+                if lang in LANGS and extract:
+                    native.setdefault(key, {})[lang] = (final, extract)
+                for l, lt in links.items():
+                    if l != lang and lt:
+                        wanted[l].setdefault(lt, []).append(key)
     for l in LANGS:
         titles = sorted(wanted[l])
         if not titles:
@@ -204,19 +213,113 @@ def plan(keys, native, prev):
     return rows, todo
 
 
+# Skróty, po których kropka nie kończy zdania (pl, sk, cs, en) – teksty to krótkie wstępy artykułów o miejscach.
+_ABBR = {"np", "ok", "św", "ul", "gen", "prof", "dr", "tzw", "in", "woj", "pow", "gm", "pn", "pd", "wsch", "zach", "m.in",
+         "n.p.m", "n. m", "m. n. m", "tj", "tzn", "r", "w", "pol", "słow", "czes", "niem", "węg", "ang", "łac", "ukr",
+         "sv", "obr", "napr", "resp", "tzv", "č", "St", "Mt", "Mr", "e.g", "i.e", "vs", "ca", "approx"}
+_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-ZĄĆĘŁŃÓŚŹŻÁČĎÉĚÍĽĹŇÔŔŘŠŤÚŮÝŽ0-9„\"(])")
+
+
+def split_sentences(text):
+    """Proste dzielenie na zdania (bez modeli z sieci): koniec zdania = . ! ? i wielka litera albo cyfra po spacji."""
+    out, cur = [], ""
+    for part in _SPLIT.split(text.strip()):
+        cur = f"{cur} {part}".strip() if cur else part
+        last = cur.rstrip(".!?").rsplit(" ", 1)[-1]
+        if cur.endswith(".") and (last in _ABBR or last.lower() in _ABBR or len(last) == 1):
+            continue  # „1901 r. Szczyt…”, „ok. 300 m”, inicjał – zdanie trwa dalej
+        out.append(cur)
+        cur = ""
+    if cur:
+        out.append(cur)
+    return out
+
+
+class _Sentencizer:
+    def split_sentences(self, text):
+        return split_sentences(text)
+
+
+MODEL_PAIRS = {("pl", "en"), ("en", "pl"), ("sk", "en"), ("en", "sk"), ("cs", "en"), ("en", "cs")}
+
+
+def _without_stanza():
+    """Akcja instaluje argostranslate bez zależności (bez torch i bibliotek CUDA – kilka GB). Moduł `sbd` importuje Stanzę
+    od razu, choć jej nie używamy (własny podział na zdania) – wystarczy pusty moduł."""
+    try:
+        import stanza  # noqa: F401, PLC0415
+    except ImportError:
+        import types  # noqa: PLC0415
+        sys.modules["stanza"] = types.ModuleType("stanza")
+
+
+def install_models():
+    """Modele pl/sk/cs ↔ en z indeksu Argos (argos-net.com); już zainstalowane (pamięć akcji) pomijamy."""
+    _without_stanza()
+    import argostranslate.package as p  # noqa: PLC0415
+    have = {(x.from_code, x.to_code) for x in p.get_installed_packages()}
+    if not MODEL_PAIRS <= have:
+        p.update_package_index()
+        for pk in p.get_available_packages():
+            if (pk.from_code, pk.to_code) in MODEL_PAIRS - have:
+                log(f"model {pk.from_code} → {pk.to_code} {pk.package_version}")
+                p.install_from_path(pk.download())
+    missing = MODEL_PAIRS - {(x.from_code, x.to_code) for x in p.get_installed_packages()}
+    if missing:
+        sys.exit(f"brak modeli: {sorted(missing)}")
+
+
 class Argos:
-    """Argos Translate (offline); para bez modelu idzie przez angielski."""
+    """Argos Translate (offline); para bez modelu idzie przez angielski.
+
+    Dzielenie na zdania – własne ([split_sentences]): domyślny Stanza w argostranslate 1.11 przy pierwszym użyciu pobiera
+    model z huggingface.co (sprawdzone 8.12), a my chcemy przebiegu bez dodatkowych pobrań w trakcie tłumaczenia.
+    Tłumaczenie na angielski zapamiętujemy w przebiegu – pl→sk i pl→cs idą przez ten sam pl→en.
+    """
 
     def __init__(self):
+        _without_stanza()
         import argostranslate.translate as tr  # noqa: PLC0415 – tylko w akcji, testy działają bez niego
         self.tr = tr
+        self.pairs = {}
+        self.memo = {}
+
+    def _pair(self, src, dst):
+        t = self.pairs.get((src, dst))
+        if t is None:
+            t = self.tr.get_translation_from_codes(src, dst)
+            t = getattr(t, "underlying", t)  # CachedTranslation → PackageTranslation (ma sentencizer)
+            if t is None or not hasattr(t, "sentencizer"):
+                raise RuntimeError(f"brak modelu {src} → {dst}")
+            t.sentencizer = _Sentencizer()
+            self.pairs[(src, dst)] = t
+        return t
+
+    def _one(self, text, src, dst):
+        key = (text, src, dst)
+        if key not in self.memo:
+            self.memo[key] = self._pair(src, dst).translate(text)
+            if len(self.memo) > 20000:
+                self.memo.clear()
+        return self.memo[key]
 
     def __call__(self, text, src, dst):
         if src == dst:
             return text
+        # Model en→sk gubi resztę zdania po półpauzie „–” (sprawdzone 8.12: „Veľký Giewont ” zamiast całego zdania);
+        # zwykły łącznik tłumaczy się dobrze.
+        text = re.sub(r"\s*[–—]\s*", " - ", text)
         if src != "en" and dst != "en":
-            return self.tr.translate(self.tr.translate(text, src, "en"), "en", dst)
-        return self.tr.translate(text, src, dst)
+            return self._one(self._one(text, src, "en"), "en", dst)
+        return self._one(text, src, dst)
+
+
+_GLUED = re.compile(r"\b([a-ząćęłńóśźżáčďéěíňóřšťúůýžľĺôŕ]{2,})(\d)")
+
+
+def fix_spacing(text):
+    """Model czeski skleja słowo z liczbą („na1895”, „v roce1901”) – rozdzielamy (K2, A4 zostają)."""
+    return _GLUED.sub(r"\1 \2", text)
 
 
 def run_translations(rows, todo, translate, deadline):
@@ -228,9 +331,14 @@ def run_translations(rows, todo, translate, deadline):
             log(f"limit czasu: przetłumaczono {done}, zostało {len(todo) - done} na następny przebieg")
             break
         try:
-            out = clean(translate(s_text, s_lang, l))
+            out = fix_spacing(clean(translate(s_text, s_lang, l)))
         except Exception as ex:  # noqa: BLE001 – jeden tekst nie zatrzymuje reszty
             log(f"{key} → {l}: błąd tłumaczenia {ex}")
+            continue
+        if len(out) < 0.5 * len(s_text):
+            # Model zgubił część tekstu – lepiej oryginał niż urwane zdanie (aplikacja pokaże wtedy artykuł źródłowy).
+            log(f"{key} → {l}: tłumaczenie podejrzanie krótkie ({len(out)} z {len(s_text)} znaków) – pomijam")
+            done += 1
             continue
         if out:
             rows.append((key, l, "m", s_title, out, h))
@@ -240,6 +348,11 @@ def run_translations(rows, todo, translate, deadline):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv == ["--install-models"]:
+        install_models()
+        return
     ap.add_argument("--pois", required=True)
     ap.add_argument("--previous")
     ap.add_argument("--out", required=True)
