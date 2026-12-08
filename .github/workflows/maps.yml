@@ -29,6 +29,7 @@ on:
       - "!tools/walkgraph.py"
       - "!tools/walktiles.py"
       - "!tools/wiki_texts.py"
+      - "!tools/powiaty.py"
       - "!tools/tests/**"
 
 permissions:

@@ -14,6 +14,7 @@ po obu stronach + nowy plik wzorcowy).
 | Mapy offline Mapsforge: pasma górskie (małe pliki) i kraje – Polska w trzech pasach (południe, środek, północ), Czechy, Słowacja; paczki wysokości do cieniowania | `maps.yml` → `publish.yml` | 1. dnia miesiąca w nocy, po zmianie `regions.json`/narzędzi na `main`, ręcznie | `maps-<przebieg>` (niezmienne adresy, sprzątane po 7 dniach) + `latest` | `*.map`, `*.dem.zip`, katalog `maps.json` |
 | Kafle grafu dróg pieszych dla silnika tras (0,5°, PL/CZ/SK) | `walktiles.yml` | co tydzień (wtorek), ręcznie | `walk-tiles-<przebieg>` (sprzątane po 14 dniach, dwa najnowsze zostają) + katalog w `walk-tiles` | `*.mnwt`, `walk-tiles.json` |
 | Komunikaty lawinowe (TOPR, HZS, GOPR) w postaci do malowania na mapie + granice regionów EAWS | `conditions.yml` | co godzinę w sezonie (listopad–maj), ręcznie z komunikatem testowym | `conditions` | `conditions.json`, `avalanche-regions.json` |
+| Granice powiatów z OSM (do dopasowania ostrzeżeń IMGW do trasy; bez danych IMGW) | `powiaty.yml` | 5. dnia miesiąca, ręcznie | `conditions` | `powiaty.json` |
 | Checker bezpieczeństwa: zamknięte szlaki z OSM, stopień lawinowy ze stron, komunikaty parków | `safety.yml` | codziennie 4:17 czasu polskiego | `latest` | `safety.json`, `closures.tsv` |
 | Baza obiektów (szczyty, schroniska, drogowskazy…) – lustro z prywatnego repozytorium aplikacji | `poi-data.yml` w `mudnavprod` | codziennie w nocy | `poi-data` | `pois.tsv.gz`, `trails.tsv.gz`, `poi-data.json` |
 | Opisy z Wikipedii w 4 językach (pl, sk, cs, en): artykuł w danym języku albo tłumaczenie maszynowe Argos Translate (offline, z pamięcią tłumaczeń) | `wiki-texts.yml` | co tydzień (wtorek, po poi-data), ręcznie | `wiki-texts` | `wiki.tsv.gz`, `wiki-texts.json` |
@@ -37,6 +38,7 @@ funkcje i stałe formatów w `tools/common.py`. Uruchamiamy z katalogu repozytor
 | `tag_mapping.py` | tag-mapping writera z własnymi znacznikami (patrz FORMATS.md, słownik znaczników) |
 | `manifest.py` | katalog `maps.json` |
 | `walkgraph.py`, `walktiles.py` | graf dróg pieszych z OSM i jego zapis w kaflach MNWT + katalog `walk-tiles.json` |
+| `powiaty.py` | granice powiatów (TERYT) z wyciągu OSM → `powiaty.json` |
 | `conditions.py` | komunikaty lawinowe (CAAML) → `conditions.json`, granice regionów → `avalanche-regions.json` |
 | `safety.py` | `safety.json` + `closures.tsv` |
 | `brouter_ref.py`, `hazards_probe.py` | trasy wzorcowe z brouter.de; podgląd znaczników ubezpieczeń |
