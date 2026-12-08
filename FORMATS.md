@@ -17,6 +17,7 @@ Czas: ISO 8601 z przesunięciem strefy (`2026-11-27T20:00:00+01:00`). Współrz�
 | Katalog kafli | (bez pola) | `walk-tiles.json`, `walk-tiles` | `tools/walktiles.py: catalog` | `app/data/WalkTiles.kt: Catalog` | `fixtures/walk-tiles.json` |
 | Komunikaty lawinowe | 1 | `conditions.json`, `conditions` | `tools/conditions.py: bulletin, entry, main` | `core/avalanche/AvalancheZones.kt: ConditionsFile.parseResult` | `fixtures/conditions.json` |
 | Granice regionów | 1 | `avalanche-regions.json`, `conditions` | `tools/conditions.py: regions` | `core/avalanche/AvalancheZones.kt: RegionShapes.parse` | – (dane EAWS) |
+| Granice powiatów | 1 | `powiaty.json`, `conditions` | `tools/powiaty.py` | `RegionShapes.parse` (ostrzeżenia IMGW) | `tools/tests/test_powiaty.py` |
 | Bezpieczeństwo | (bez pola) | `safety.json`, `latest` | `tools/safety.py: main` | `core/safety/SafetyFeed.kt: parse` | – |
 | Zamknięcia szlaków | (bez pola) | `closures.tsv`, `latest` | `tools/safety.py: closures` | `core/closures/Closures.kt: ClosureDataset.read` | `fixtures/closures.tsv` |
 | Opisy z Wikipedii | 1 (`# namiar-wiki 1`) | `wiki.tsv.gz`, `wiki-texts` | `tools/wiki_texts.py: write` | `core/poi/WikiTexts.kt: parse` | – (test `test_wiki_texts.py`) |
@@ -121,6 +122,19 @@ Zmiana `generated` czyści pamięć podręczną kafli w telefonie. Wersje starsz
 Pierścienie (zewnętrzne i otwory) uproszczone Douglasem–Peuckerem do 0,0005° (~50 m), współrzędne do 5 miejsc.
 Pobierane co przebieg z `regions.avalanches.org`; kraj, który nie odpowiedział, zostaje z poprzedniego pliku
 (`--keep-regions`), a mniejszy zestaw niż poprzedni nie jest publikowany. Aplikacja odświeża plik raz na 7 dni.
+
+## Granice powiatów `powiaty.json`
+
+```json
+{"version": 1, "generated": "2026-12-08T02:53Z", "source": "OpenStreetMap (ODbL)",
+ "regions": {"1217": {"name": "powiat tatrzański", "rings": [[[lat, lon], …], …], "bbox": [S, W, N, E]}}}
+```
+
+Klucz – kod TERYT powiatu (4 cyfry, tag OSM `teryt:terc` na relacji boundary=administrative, admin_level=6; także
+miasta na prawach powiatu). Ten sam kształt co `avalanche-regions.json` (czytnik `RegionShapes`). Pierścienie uproszczone
+do 0,002° (ok. 150–220 m), współrzędne do 4 miejsc. Powiat chwilowo zepsuty w OSM zostaje z poprzedniego pliku; poniżej
+370 powiatów plik nie jest publikowany. Do czego: ostrzeżenia meteorologiczne IMGW-PIB podają obszar jako listę kodów
+TERYT – aplikacja sprawdza nimi, czy ostrzeżenie dotyczy trasy. Danych IMGW w pliku nie ma.
 
 ## Bezpieczeństwo `safety.json`
 

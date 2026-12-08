@@ -1,0 +1,54 @@
+name: Granice powiatów (do ostrzeżeń IMGW)
+
+# Granice powiatów z OpenStreetMap (ODbL) → powiaty.json w wydaniu „conditions” (obok avalanche-regions.json).
+# Aplikacja dopasowuje nimi ostrzeżenia meteorologiczne IMGW-PIB (lista kodów TERYT powiatów) do trasy. Plik nie zawiera
+# danych IMGW – ostrzeżenia telefon pobiera sam (decyzja 8.12: do potwierdzenia statusu „danych o wysokiej wartości”
+# nie przekazujemy danych IMGW dalej). Granice zmieniają się rzadko: raz w miesiącu albo ręcznie.
+on:
+  schedule:
+    - cron: "53 2 5 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: powiaty
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Narzędzia (osmium, pyosmium)
+        uses: ./.github/actions/map-tools
+      - name: Wyciąg OSM Polski
+        run: |
+          for i in 1 2 3 4 5 6; do
+            url="https://download.geofabrik.de/europe/poland-latest.osm.pbf"
+            [ $((i % 2)) = 0 ] && url="https://download.openstreetmap.fr/extracts/europe/poland-latest.osm.pbf"
+            echo "$(date -u +%T) próba $i: $url"
+            curl -sSfL --retry 2 --retry-all-errors --connect-timeout 30 --speed-limit 100000 --speed-time 60 --max-time 3000 -o poland.osm.pbf "$url" && break
+            [ $i = 6 ] && exit 1; sleep 30
+          done
+          ls -la poland.osm.pbf
+          osmium tags-filter poland.osm.pbf r/boundary=administrative -o adm.osm.pbf
+          rm poland.osm.pbf; ls -la adm.osm.pbf
+      - name: Poprzedni plik (zapas dla powiatów chwilowo zepsutych w OSM)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download conditions -p powiaty.json -O prev-powiaty.json || echo "pierwszy przebieg – bez zapasu"
+      - name: powiaty.json
+        run: |
+          prev=(); [ -s prev-powiaty.json ] && prev=(--previous ../prev-powiaty.json)
+          cd tools && python3 powiaty.py ../adm.osm.pbf ../powiaty.json "${prev[@]}"
+          ls -la ../powiaty.json
+      - name: Wydanie „conditions”
+        uses: ./.github/actions/release-upload
+        with:
+          tag: conditions
+          title: "Warunki (komunikaty)"
+          notes: "conditions.json dla aplikacji MudNav – nadpisywany przy każdym komunikacie."
+          files: powiaty.json
