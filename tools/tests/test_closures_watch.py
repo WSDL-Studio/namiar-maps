@@ -1,4 +1,4 @@
-"""Decyzje watchera zamknięć (tools/closures_watch.py): kiedy uruchomić poi-data w MudNavProd, a kiedy czekać."""
+"""Decyzje watchera zamknięć (tools/closures_watch.py): kiedy uruchomić poi-data w namiar, a kiedy czekać."""
 import datetime
 
 import golden

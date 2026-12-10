@@ -6,14 +6,14 @@
 - avalanche-regions.json (raz na jakiś czas): granice regionów EAWS (licencja CC0, regions.avalanches.org),
   uproszczone do ~50 m – aplikacja koloruje stoki tylko w regionie wydawcy (TOPR nie opisuje słowackiej strony).
 
-Źródła (rozeznanie 27.11.2026, docs/KOMUNIKATY_LAWINOWE.md w MudNavProd):
+Źródła (rozeznanie 27.11.2026, docs/KOMUNIKATY_LAWINOWE.md w namiar):
   TOPR  – lawiny.topr.pl/wp-content/uploads/caaml/caaml_pl_DATA.json (zapas: archiwum EAWS, PL-12)
   HZS   – static.laviny.sk/bulletins/latest/SK_sk_CAAMLv6_2022.json (każdy biuletyn dla swoich mikroregionów SK-xx)
   GOPR  – lawiny.gopr.pl/api/bulletins (Karkonosze PL-01, Babia Góra PL-02, Bieszczady PL-03; Pilsko, Pieniny,
           Śnieżnik – komunikaty opisowe bez stopnia: tylko informacja i link, bez kopiowania treści)
   HS ČR – czechia(): archiwum EAWS static.avalanche.report/eaws_bulletins/DATA/DATA-CZ.json (Krkonoše CZ-04, Jeseníky
           CZ-06; sprawdzone 3.12.2026). Gotowe, ale NIE włączone w conditions.yml: warunki HS – użytek niekomercyjny;
-          flaga --czechia dopiero po zgodzie HS (mail: MudNavProd docs/MAILE_SLUZBY_LAWINOWE.md §5).
+          flaga --czechia dopiero po zgodzie HS (mail: namiar docs/MAILE_SLUZBY_LAWINOWE.md §5).
 Pokazujemy tylko fakty (stopień, wysokości, wystawy, typ problemu, ważność) i zawsze źródło z linkiem – bez opisów.
 
 Użycie: python3 tools/conditions.py [--topr] [--slovakia] [--gopr] [--czechia] [--regions avalanche-regions.json]
@@ -50,7 +50,7 @@ GOPR_REGIONS = {
 }
 NAMES = {"PL-12": "Tatry Wysokie i Tatry Zachodnie", "CZ-04": "Krkonoše", "CZ-06": "Jeseníky"}
 # HS ČR: strona prognozy dla regionu (do przycisku „komunikat”). Warunki HS: użytek niekomercyjny – czechia() nie jest
-# wołane w conditions.yml, dopóki HS nie zgodzi się na użycie (STAN MudNavProd, decyzje p. 13).
+# wołane w conditions.yml, dopóki HS nie zgodzi się na użycie (STAN namiar, decyzje p. 13).
 HSCR_PAGES = {"CZ-04": "https://www.horskasluzba.cz/cz/pocasi-na-horach/lavinova-predpoved/krkonose",
               "CZ-06": "https://www.horskasluzba.cz/cz/pocasi-na-horach/lavinova-predpoved/jeseniky"}
 

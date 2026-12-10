@@ -7,7 +7,7 @@ name: Kafle tras (silnik MudNav)
 on:
   workflow_dispatch:
   schedule:
-    # Co tydzień (wtorek) – świeże szlaki i zamknięcia dla silnika MudNav (plan: docs/SILNIK.md w MudNavProd).
+    # Co tydzień (wtorek) – świeże szlaki i zamknięcia dla silnika MudNav (plan: docs/SILNIK.md w namiar).
     - cron: "17 3 * * 2"
 
 permissions:

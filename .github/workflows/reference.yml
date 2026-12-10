@@ -1,7 +1,7 @@
 name: Trasy wzorcowe (BRouter)
 
 # Zestaw wzorcowy WE-04 (routing-reference.json): trasy z brouter.de do porównania z silnikiem MudNav.
-# Wynik: brouter-reference.zip w wydaniu „routing”. Porównanie liczy test WalkReferenceTest w MudNavProd.
+# Wynik: brouter-reference.zip w wydaniu „routing”. Porównanie liczy test WalkReferenceTest w namiar.
 on:
   workflow_dispatch:
   push:
@@ -28,5 +28,5 @@ jobs:
         with:
           tag: routing
           title: "Trasy wzorcowe BRoutera (porównanie silnika tras)"
-          notes: "brouter-reference.zip: trasy z brouter.de dla zestawu routing-reference.json – do testu WalkReferenceTest w MudNavProd."
+          notes: "brouter-reference.zip: trasy z brouter.de dla zestawu routing-reference.json – do testu WalkReferenceTest w namiar."
           files: out/brouter-reference.zip
