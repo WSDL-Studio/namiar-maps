@@ -2,7 +2,7 @@ name: Bezpieczeństwo (co 2 godziny)
 
 # Co 2 godziny: komunikaty parków narodowych → safety.json w wydaniu „latest” (kilkaset bajtów). Aplikacja sprawdza je
 # co 2 h przy otwartej aplikacji albo prowadzeniu i co 6 h w tle (2.12: nagłe zamknięcie po lawinie nie może czekać doby).
-# Zamknięcia szlaków z OSM: watcher closures-watch.yml (co 3 h) → poi-data w MudNavProd. Repozytorium publiczne – minuty bez limitu.
+# Zamknięcia szlaków z OSM: watcher closures-watch.yml (co 3 h) → poi-data w namiar. Repozytorium publiczne – minuty bez limitu.
 on:
   workflow_dispatch:
   schedule:

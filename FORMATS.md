@@ -75,7 +75,7 @@ Stary format grafów pasm `MNWG` (`walkgraph.py: main`, `WalkGraph.read`) nie je
 ```json
 {"generated": "2026-11-30", "tileSize": 0.5,
  "tiles": [{"name": "N4900E01950", "sizeBytes": 123456, "sha256": "…",
-            "url": "https://github.com/blue-samirai-141/mudnav-maps/releases/download/walk-tiles-57/N4900E01950.mnwt"}]}
+            "url": "https://github.com/WSDL-Studio/namiar-maps/releases/download/walk-tiles-57/N4900E01950.mnwt"}]}
 ```
 
 Kafle leżą w niezmiennym wydaniu `walk-tiles-<numer przebiegu>`; w zmiennym `walk-tiles` jest **tylko** katalog.
@@ -174,7 +174,7 @@ highway=path|foot=no	Orla Perć – odcinek zamknięty	4921909,2001639,-29,461,-
 {"generated": "2026-11-01", "baseUrl": "",
  "regions": [{"id": "tatry", "name": "Tatry (PL + SK)", "kind": "range", "file": "tatry.map", "sizeBytes": 1, "sha256": "…",
               "bbox": [49.05, 19.6, 49.4, 20.4], "date": "2026-11-01",
-              "url": "https://github.com/blue-samirai-141/mudnav-maps/releases/download/maps-123/tatry.map",
+              "url": "https://github.com/WSDL-Studio/namiar-maps/releases/download/maps-123/tatry.map",
               "demFile": "tatry.dem.zip", "demSizeBytes": 1, "demSha256": "…", "demUrl": "…/maps-123/tatry.dem.zip"}]}
 ```
 
@@ -220,7 +220,7 @@ aplikacji – zmiana w jednym miejscu bez drugiego daje różne kolory na mapie 
 
 ## Link namiaru (zapis zwięzły, wersja 2)
 
-`namiar://n?` **albo** `https://blue-samirai-141.github.io/mudnav-maps/namiar/#`, dalej pola rozdzielone `~`,
+`namiar://n?` **albo** `https://wsdl-studio.github.io/namiar-maps/namiar/#`, dalej pola rozdzielone `~`,
 puste – gdy brak, końcowe puste ucięte (`NamiarCode.query` ↔ `index.html`):
 
 ```

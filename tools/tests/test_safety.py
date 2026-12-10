@@ -1,5 +1,5 @@
 """closures.tsv z zapisu tools/safety.py (encode_rule, encode_coords, relevant) – plik wzorcowy fixtures/closures.tsv,
-czytany też przez test ClosureDataset w MudNavProd (ta sama reguła, nazwa i współrzędne 1e-5° przyrostowo)."""
+czytany też przez test ClosureDataset w namiar (ta sama reguła, nazwa i współrzędne 1e-5° przyrostowo)."""
 import datetime
 import json
 from pathlib import Path

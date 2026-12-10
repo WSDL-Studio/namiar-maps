@@ -120,7 +120,7 @@ def test_golden_tiles():
 def test_golden_catalog():
     with tempfile.TemporaryDirectory() as tmp:
         build(tmp)
-        cat = walktiles.catalog(tmp, 'https://github.com/blue-samirai-141/mudnav-maps/releases/download/walk-tiles-1', '2026-11-30')
+        cat = walktiles.catalog(tmp, 'https://github.com/WSDL-Studio/namiar-maps/releases/download/walk-tiles-1', '2026-11-30')
     assert [t['name'] for t in cat['tiles']] == ['N4900E01950', 'N4950E01950']
     assert cat['tiles'][0]['url'].endswith('/walk-tiles-1/N4900E01950.mnwt') and cat['tileSize'] == 0.5
     check('walk-tiles.json', json.dumps(cat, indent=1) + '\n')

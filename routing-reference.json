@@ -1,5 +1,5 @@
 {
- "note": "Zestaw wzorcowy WE-04: silnik MudNav kontra BRouter (docs/SILNIK.md w MudNavProd). Punkty [lat, lon].",
+ "note": "Zestaw wzorcowy WE-04: silnik MudNav kontra BRouter (docs/SILNIK.md w namiar). Punkty [lat, lon].",
  "routes": [
   {
    "name": "Kuźnice → Kasprowy Wierch",

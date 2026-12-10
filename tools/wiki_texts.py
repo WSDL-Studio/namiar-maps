@@ -34,7 +34,7 @@ LANGS = ("pl", "sk", "cs", "en")
 HEADER = "# namiar-wiki 1"
 MAX_CHARS = 700
 BATCH = 20  # limit TextExtracts przy wielu tytułach (exlimit)
-UA = "Namiar-wiki-texts/1.0 (+https://github.com/blue-samirai-141/mudnav-maps; opisy szczytów do aplikacji offline)"
+UA = "Namiar-wiki-texts/1.0 (+https://github.com/WSDL-Studio/namiar-maps; opisy szczytów do aplikacji offline)"
 _LANG_RE = re.compile(r"^[a-z]{2,3}(-[a-z]+)?$")
 
 

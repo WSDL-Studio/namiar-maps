@@ -2,10 +2,10 @@
 
 Pyta Overpass tylko o tagi dróg szlaków z zakazem wejścia (access/foot, także :conditional) w pasmach z regions.json –
 bez geometrii, kilka KB na pasmo. Odcisk (id drogi + tagi zakazu) porównuje z poprzednim przebiegiem
-(closures-watch.json w wydaniu „latest”). Gdy coś się zmieniło, uruchamia akcję poi-data w MudNavProd (sekret
-PROD_DISPATCH_TOKEN), która buduje closures.tsv z wyciągu OSM – jedno źródło zamknięć dla aplikacji, zawsze te same reguły.
+(closures-watch.json w wydaniu „latest”). Gdy coś się zmieniło, uruchamia akcję poi-data w namiar (sekret
+NAMIAR_APP_DISPATCH), która buduje closures.tsv z wyciągu OSM – jedno źródło zamknięć dla aplikacji, zawsze te same reguły.
 
-Ochrona minut prywatnego MudNavProd: najwyżej jedno uruchomienie na COOLDOWN_H i MAX_PER_WEEK w tygodniu; zmiana
+Ochrona minut prywatnego namiar: najwyżej jedno uruchomienie na COOLDOWN_H i MAX_PER_WEEK w tygodniu; zmiana
 w czasie przerwy czeka („pending”) i idzie przy pierwszej okazji. Tygodniowa budowa poi-data nowsza niż zmiana kasuje
 oczekiwanie. Pasmo, którego Overpass nie oddał, zachowuje poprzedni odcisk – awaria Overpass nie jest „zmianą”.
 
@@ -15,13 +15,13 @@ import datetime, json, os, sys, time, urllib.parse
 
 from common import http_get, log
 
-UA = "Namiar-closures-watch/1.0 (+https://github.com/blue-samirai-141/mudnav-maps)"
+UA = "Namiar-closures-watch/1.0 (+https://github.com/WSDL-Studio/namiar-maps)"
 KEYS = ("access", "foot", "access:conditional", "foot:conditional")
 CLOSED = ("no", "private")
 COOLDOWN_H = 20
 MAX_PER_WEEK = 4
 STATE = "closures-watch.json"
-POI_MANIFEST = "https://github.com/blue-samirai-141/mudnav-maps/releases/download/poi-data/poi-data.json"
+POI_MANIFEST = "https://github.com/WSDL-Studio/namiar-maps/releases/download/poi-data/poi-data.json"
 
 
 def relevant(t):

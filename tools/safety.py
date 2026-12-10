@@ -12,7 +12,7 @@ import datetime, html, json, re, sys, time, urllib.parse
 
 from common import LEVELS, http_get, log  # noqa: F401 – LEVELS używa slovakia()
 
-UA = "MudNav-safety-checker/1.0 (+https://github.com/blue-samirai-141/mudnav-maps)"
+UA = "MudNav-safety-checker/1.0 (+https://github.com/WSDL-Studio/namiar-maps)"
 SCALE = 100000
 
 def get(url, data=None, timeout=90):
@@ -54,7 +54,7 @@ def overpass(src, q, rid):
 def previous_closures():
     """Wczorajszy closures.tsv z wydania – zapas dla pasm, których Overpass dziś nie oddał."""
     try:
-        return get("https://github.com/blue-samirai-141/mudnav-maps/releases/download/latest/closures.tsv", timeout=60).splitlines()
+        return get("https://github.com/WSDL-Studio/namiar-maps/releases/download/latest/closures.tsv", timeout=60).splitlines()
     except Exception as ex:
         log("brak wczorajszych zamknięć:", ex)
         return []
@@ -174,7 +174,7 @@ def page_level(entry):
     return None
 
 # ---------------------------------------------------------------- 3. komunikaty parków
-# Źródła i rodzaje stron: sources.json → "announcements" (wykaz zweryfikowany 2–3.12.2026, docs w MudNavProd).
+# Źródła i rodzaje stron: sources.json → "announcements" (wykaz zweryfikowany 2–3.12.2026, docs w namiar).
 # Rodzaje stron ("kind"): links – lista artykułów (tytuł w linku), cards – karta „komunikat turystyczny” parków PL (ten sam
 # CMS na *.gov.pl: div.information__item, h4 + treść), headings – sekcje z nagłówkami h3 (AOPK ČR), rows – tabela stanu
 # (KRNAP, wąwozy Slovenskiego raju), rss – kanał RSS (z datą publikacji).
@@ -400,8 +400,8 @@ def announcements(src, today=None, previous=None):
 def main():
     cfg = json.load(open("regions.json", encoding="utf-8"))
     src = json.load(open("sources.json", encoding="utf-8"))
-    # Jedna droga dla każdych danych (2.12, audyt MudNavProd §4): zamknięcia szlaków buduje tylko akcja poi-data
-    # (wyciąg OSM, MudNavProd → wydanie poi-data tutaj), komunikaty lawinowe tylko tools/conditions.py (conditions.json).
+    # Jedna droga dla każdych danych (2.12, audyt namiar §4): zamknięcia szlaków buduje tylko akcja poi-data
+    # (wyciąg OSM, namiar → wydanie poi-data tutaj), komunikaty lawinowe tylko tools/conditions.py (conditions.json).
     # safety.json niesie już tylko komunikaty parków; puste pola zostają dla starszych wersji aplikacji.
     result = {"generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "avalanche": [], "announcements": [], "closures": None, "coverage": []}
     previous = []

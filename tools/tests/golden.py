@@ -1,7 +1,7 @@
 """Pliki wzorcowe (tools/tests/fixtures): test buduje plik prawdziwym koderem i porównuje z zapisanym.
 
 Uruchomienie testu z `--write` (albo zmienną MUDNAV_WRITE_FIXTURES=1) zapisuje pliki na nowo – robimy to świadomie,
-po zmianie formatu, razem z podniesieniem wersji po obu stronach (FORMATS.md). Testy Kotlina w MudNavProd czytają te same
+po zmianie formatu, razem z podniesieniem wersji po obu stronach (FORMATS.md). Testy Kotlina w namiar czytają te same
 pliki, więc zmiana bez podniesienia wersji wyjdzie tam na czerwono.
 """
 import os

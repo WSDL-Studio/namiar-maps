@@ -1,5 +1,5 @@
 """conditions.json z budowniczego komunikatów (tools/conditions.py: bulletin, entry, from_manual) na stałych danych –
-plik wzorcowy fixtures/conditions.json, czytany też przez test AvalancheZones w MudNavProd."""
+plik wzorcowy fixtures/conditions.json, czytany też przez test AvalancheZones w namiar."""
 import json
 
 import golden
