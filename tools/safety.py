@@ -406,7 +406,7 @@ def main():
     result = {"generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "avalanche": [], "announcements": [], "closures": None, "coverage": []}
     previous = []
     try:
-        previous = json.loads(get("https://github.com/blue-samirai-141/mudnav-maps/releases/download/latest/safety.json", timeout=60)).get("announcements") or []
+        previous = json.loads(get("https://github.com/WSDL-Studio/namiar-maps/releases/download/latest/safety.json", timeout=60)).get("announcements") or []
     except Exception as ex:
         log("brak poprzedniego safety.json:", ex)
     try:
