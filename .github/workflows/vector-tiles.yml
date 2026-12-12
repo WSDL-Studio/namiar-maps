@@ -1,0 +1,153 @@
+name: Vector tiles
+
+# Builds the MapLibre vector tiles of map regions and publishes them in the release "vector-tiles", where the app
+# downloads them from. The tiles come from the published map files and from the app's own code that draws the current
+# map (WSDL-Studio/namiar, tools/mapa-proba/region.sh), so both maps show the same objects.
+#
+# The build lives here, not in the app repository: Actions minutes of a public repository are free, and a region takes
+# tens of minutes. The app repository is private, so the workflow needs the secret NAMIAR_APP_READ: a fine-grained
+# token with "Contents: Read-only" on WSDL-Studio/namiar. It checks out the code and lets the app build fetch its
+# bundled data. Logs of this workflow are public: the build prints tool output only, never source code.
+on:
+  workflow_dispatch:
+    inputs:
+      regions:
+        description: 'Region ids from maps.json, space separated; "ranges" = every mountain range'
+        required: true
+        default: "tatry"
+      app_ref:
+        description: "Branch or tag of WSDL-Studio/namiar to build with"
+        required: true
+        default: "main"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vector-tiles
+  cancel-in-progress: false
+
+env:
+  # Keep in step with android.yml of the app repository (Robolectric android-all for the SDK its tests run on).
+  ROBOLECTRIC_ANDROID_ALL: 15-robolectric-12650502-i7
+  CATALOGUE_BASE: https://github.com/${{ github.repository }}/releases/download/latest
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      regions: ${{ steps.pick.outputs.regions }}
+    steps:
+      - name: Pick regions
+        id: pick
+        env:
+          WANTED: ${{ inputs.regions }}
+        run: |
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o maps.json "$CATALOGUE_BASE/maps.json"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, sys
+          known = json.load(open("maps.json"))["regions"]
+          wanted = os.environ["WANTED"].split()
+          if wanted == ["ranges"]:
+              # Mountain ranges are the regions with a terrain model; whole countries are too large for deep tiles.
+              wanted = [r["id"] for r in known if r.get("demFile")]
+          unknown = sorted(set(wanted) - {r["id"] for r in known})
+          if unknown or not wanted:
+              sys.exit(f"::error::Unknown or missing regions: {unknown}")
+          print("regions=" + json.dumps(wanted))
+          PY
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        region: ${{ fromJson(needs.plan.outputs.regions) }}
+    steps:
+      - name: Check the secret
+        env:
+          APP_READ: ${{ secrets.NAMIAR_APP_READ }}
+        run: |
+          if [ -z "$APP_READ" ]; then echo "::error::Secret NAMIAR_APP_READ is missing (Contents: Read-only on WSDL-Studio/namiar)"; exit 1; fi
+      - uses: actions/checkout@v4
+        with:
+          repository: WSDL-Studio/namiar
+          ref: ${{ inputs.app_ref }}
+          token: ${{ secrets.NAMIAR_APP_READ }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Caches of a public repository are readable by forks' pull requests: the private build is not cached.
+          cache-disabled: true
+      - name: Tools (tippecanoe, shapely, numpy, Pillow)
+        run: |
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y -qq -o Acquire::Retries=3 tippecanoe python3-shapely python3-numpy python3-pil unzip
+          tippecanoe --version
+      - name: Robolectric android-all (cache)
+        id: robolectric
+        uses: actions/cache@v4
+        with:
+          path: ~/robolectric-deps
+          key: robolectric-${{ env.ROBOLECTRIC_ANDROID_ALL }}
+      - name: Robolectric android-all (download with retries)
+        if: steps.robolectric.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/robolectric-deps
+          f="android-all-instrumented-${ROBOLECTRIC_ANDROID_ALL}.jar"
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 15 -o ~/robolectric-deps/"$f" \
+            "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/${ROBOLECTRIC_ANDROID_ALL}/$f"
+      - name: Build ${{ matrix.region }}
+        env:
+          REGION: ${{ matrix.region }}
+          NAMIAR_MAPS_BASE: ${{ env.CATALOGUE_BASE }}
+          # The app build fetches its bundled data (poi-data release of the app repository) when it is missing.
+          GITHUB_TOKEN: ${{ secrets.NAMIAR_APP_READ }}
+        run: |
+          export MUDNAV_ROBOLECTRIC_DEPS="$HOME/robolectric-deps"
+          tools/mapa-proba/region.sh "$REGION" "$RUNNER_TEMP/vt" "$RUNNER_TEMP/vt-out"
+          ls -la "$RUNNER_TEMP/vt-out"
+      - name: Publish the region's files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          cd "$RUNNER_TEMP/vt-out"
+          gh release view vector-tiles --repo "$R" >/dev/null 2>&1 || gh release create vector-tiles --repo "$R" --prerelease \
+            --title "Namiar – vector map tiles (trial)" \
+            --notes "Vector tiles of the map regions for the MapLibre map of the app. Data © OpenStreetMap contributors (ODbL)."
+          # The region's own description goes up last; the catalogue job lists only regions that have one.
+          gh release upload vector-tiles $(ls | grep -v '\.json$') --repo "$R" --clobber
+          for f in *.json; do cp "$f" "region-$f"; gh release upload vector-tiles "region-$f" --repo "$R" --clobber; done
+
+  catalogue:
+    # One writer of vector-tiles.json after all regions: parallel builds would overwrite each other's entries.
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Rebuild vector-tiles.json from the regions' descriptions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          gh release download vector-tiles --repo "$R" --pattern 'region-*.json' --pattern vector-tiles.json --dir . 2>/dev/null || true
+          python3 - <<'PY'
+          import glob, json, os
+          catalogue = json.load(open("vector-tiles.json")) if os.path.exists("vector-tiles.json") else {"regions": {}}
+          for path in glob.glob("region-*.json"):
+              entry = json.load(open(path))
+              catalogue["regions"][entry["id"]] = entry
+          json.dump(catalogue, open("vector-tiles.json", "w"), indent=1)
+          print(sorted(catalogue["regions"]))
+          PY
+          gh release upload vector-tiles vector-tiles.json --repo "$R" --clobber
