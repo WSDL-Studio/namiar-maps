@@ -26,6 +26,7 @@ Format --manual (przykład): {"validUntil":"2026-11-27T20:00:00+01:00","levels":
 """
 import argparse, datetime as dt, json, sys
 
+import border_snap
 from common import LEVELS, http_get, log, simplify  # noqa: F401 – LEVELS używa bulletin()
 
 UA = "MudNav-maps/1.0 (warunki dla aplikacji MudNav)"
@@ -67,13 +68,15 @@ def region_ids_of(country, ids):
     """Które id regionów należą do pliku kraju: „PL-12” to jeden region, „PL” / „SK” / „CZ” – wszystkie z tym przedrostkiem."""
     return [i for i in ids if i == country or ("-" not in country and i.startswith(country + "-"))]
 
-def regions(countries=("PL-12", "PL", "SK", "CZ"), tol=0.0005, previous=None, status=None):
+def regions(countries=("PL-12", "PL", "SK", "CZ"), tol=0.0005, previous=None, status=None, raw_out=None):
     """id → {"rings": [[[lat, lon], …], …], "bbox": [S, W, N, E]} z GeoJSON EAWS (tylko pierścienie zewnętrzne i otwory).
 
     previous – regiony z poprzedniego avalanche-regions.json: kraj, którego nie udało się pobrać, bierze stamtąd swoje
     regiony, a gdy mimo to wyszło mniej regionów niż było, zostaje cały poprzedni zestaw. Bez tego awaria źródła dawała
     pusty plik, a aplikacja odrzucała komunikaty (brak ramki regionu) przez 7 dni (audyt A1).
     status – słownik do wpisania „regions:KRAJ” → „ok” / „error: …”.
+    raw_out – słownik, do którego trafiają pierścienie bez upraszczania (id → lista pierścieni) – wejście dla
+    border_snap (dociąganie do granicy państwa).
     """
     previous = previous or {}
     out = {}
@@ -92,12 +95,13 @@ def regions(countries=("PL-12", "PL", "SK", "CZ"), tol=0.0005, previous=None, st
             rid = f.get("properties", {}).get("id")
             g = f.get("geometry") or {}
             polys = g.get("coordinates", []) if g.get("type") == "MultiPolygon" else [g.get("coordinates", [])]
-            rings = []
+            rings = []; raw = []
             for poly in polys:
                 for ring in poly:
                     pts = [[round(lat, 5), round(lon, 5)] for lon, lat in ring]
                     s = simplify_ring(pts, tol)
-                    if len(s) >= 4: rings.append(s)
+                    if len(s) >= 4: rings.append(s); raw.append(pts)
+            if rid and raw and raw_out is not None: raw_out[rid] = raw
             if rid and rings:
                 lats = [p[0] for r in rings for p in r]; lons = [p[1] for r in rings for p in r]
                 out[rid] = {"rings": rings, "bbox": [min(lats), min(lons), max(lats), max(lons)]}
@@ -276,19 +280,31 @@ def main():
     ap.add_argument("--keep-regions", help="poprzedni avalanche-regions.json: zapas dla krajów, których granic nie udało się pobrać")
     a = ap.parse_args()
     status = {}
-    prev_regions = {}
+    prev_regions = {}; prev_border = {}
     if a.keep_regions:
         try:
-            prev_regions = json.load(open(a.keep_regions, encoding="utf-8")).get("regions") or {}
+            prev_file = json.load(open(a.keep_regions, encoding="utf-8"))
+            prev_regions = prev_file.get("regions") or {}; prev_border = prev_file.get("border") or {}
             log("poprzednie regiony:", len(prev_regions))
         except Exception as ex:  # noqa: BLE001
             log("poprzedni avalanche-regions.json:", ex)
-    reg = regions(previous=prev_regions, status=status)
+    raw = {}
+    reg = regions(previous=prev_regions, status=status, raw_out=raw)
+    border = {}
+    if reg and len(reg) >= len(prev_regions):  # przy brakach regions() oddało już poprzedni zestaw w całości
+        try:
+            endpoints = json.load(open("sources.json", encoding="utf-8")).get("overpass") or []
+        except Exception as ex:  # noqa: BLE001
+            log("sources.json:", ex); endpoints = []
+        reg, border = border_snap.apply(reg, raw, prev_regions, prev_border, endpoints, UA, status)
+    else:
+        border = prev_border
     if a.regions:
         if not reg:
             log("::warning::regiony: nic nie pobrano i brak poprzedniego pliku – plik regionów będzie pusty")
-        json.dump({"version": 1, "license": "CC0-1.0 (EAWS micro-regions, regions.avalanches.org)",
-                   "regions": reg}, open(a.regions, "w"), separators=(",", ":"))
+        json.dump({"version": 1, "license": "CC0-1.0 (EAWS micro-regions, regions.avalanches.org)" +
+                   ("; granica państwa: © OpenStreetMap (ODbL)" if border.get("eaws") else ""),
+                   "border": border, "regions": reg}, open(a.regions, "w"), separators=(",", ":"))
         log("regiony:", len(reg), ", ".join(sorted(reg)))
     found = []
     if a.manual:
