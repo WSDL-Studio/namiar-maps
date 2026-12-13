@@ -4,8 +4,10 @@ name: Weather radar (IMGW precipitation frames for the app)
 # value-encoded PNGs plus weather-radar.json in the release "weather-radar". Format and encoding: tools/radar.py.
 # Frames already published are not downloaded again; frames older than the window are removed from the release.
 # GitHub does not guarantee schedule times, so the app treats old frames as a gap (maxLagSeconds), never as current.
-# Manual only for now; the schedule is switched on by the owner (proposed: "7,22,37,52 * * * *").
+# Every 4 hours for now (owner's decision 13.12, to be tightened once the layer is in use), plus manual runs.
 on:
+  schedule:
+    - cron: "17 */4 * * *"
   workflow_dispatch:
 
 permissions:
