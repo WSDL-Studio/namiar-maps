@@ -1,0 +1,56 @@
+name: Weather radar (IMGW precipitation frames for the app)
+
+# Publishes the last 3 hours of the IMGW-PIB radar composite (surface rain rate, a frame every 5 minutes) as small
+# value-encoded PNGs plus weather-radar.json in the release "weather-radar". Format and encoding: tools/radar.py.
+# Frames already published are not downloaded again; frames older than the window are removed from the release.
+# GitHub does not guarantee schedule times, so the app treats old frames as a gap (maxLagSeconds), never as current.
+# Manual only for now; the schedule is switched on by the owner (proposed: "7,22,37,52 * * * *").
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weather-radar
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: weather-radar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependencies
+        run: pip install h5py==3.12.1
+      - name: Previous manifest
+        run: gh release download "$TAG" -p weather-radar.json -O prev.json || true
+      - name: Frames
+        id: build
+        run: |
+          python3 tools/radar.py --out out --keep-manifest prev.json \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/$TAG" || echo "failed=1" >> "$GITHUB_OUTPUT"
+          cat out/weather-radar.json | head -c 600 >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload new frames and the manifest
+        uses: ./.github/actions/release-upload
+        with:
+          tag: weather-radar
+          title: "Weather radar (IMGW)"
+          notes: "Radar frames for the Namiar app – overwritten every run. Source: IMGW-PIB public data, processed."
+          files: out/radar-*.png out/weather-radar.json
+      - name: Remove frames outside the window
+        run: |
+          gh release view "$TAG" --json assets -q '.assets[].name' | grep '^radar-.*\.png$' | while read -r a; do
+            grep -qx "$a" out/keep.txt || gh release delete-asset "$TAG" "$a" -y
+          done
+      - name: Red run when IMGW gave no frames
+        if: steps.build.outputs.failed == '1'
+        run: |
+          echo "::error::No radar frame from IMGW – the manifest says the layer is unavailable."
+          exit 1

@@ -15,6 +15,7 @@ po obu stronach + nowy plik wzorcowy).
 | Kafle grafu dróg pieszych dla silnika tras (0,5°, PL/CZ/SK) | `walktiles.yml` | co tydzień (wtorek), ręcznie | `walk-tiles-<przebieg>` (sprzątane po 14 dniach, dwa najnowsze zostają) + katalog w `walk-tiles` | `*.mnwt`, `walk-tiles.json` |
 | Kafle wektorowe regionów dla nowej mapy (MapLibre, próba) | `vector-tiles.yml` | tylko ręcznie (`regions`: identyfikatory z `maps.json` albo `ranges` = wszystkie pasma) | `vector-tiles` | `<region>.mbtiles`, `<region>.shade.png`, `<region>.shade-noc.png`, `region-<region>.json`, katalog `vector-tiles.json`. Budowa korzysta z kodu prywatnego repozytorium aplikacji – wymaga sekretu `NAMIAR_APP_READ` (token „Contents: Read-only” do `WSDL-Studio/namiar`) |
 | Komunikaty lawinowe (TOPR, HZS, GOPR) w postaci do malowania na mapie + granice regionów EAWS | `conditions.yml` | co godzinę w sezonie (listopad–maj), ręcznie z komunikatem testowym | `conditions` | `conditions.json`, `avalanche-regions.json` |
+| Radar opadów IMGW (kompozyt POLCOMP, natężenie opadu co 5 min, ostatnie 3 h) jako klatki z wartościami do kolorowania w telefonie | `weather-radar.yml` | ręcznie (harmonogram co 15 min do włączenia) | `weather-radar` | `weather-radar.json`, `radar-<czas>.png` |
 | Granice powiatów z OSM (do dopasowania ostrzeżeń IMGW do trasy; bez danych IMGW) | `powiaty.yml` | 5. dnia miesiąca, ręcznie | `conditions` | `powiaty.json` |
 | Checker bezpieczeństwa: zamknięte szlaki z OSM, stopień lawinowy ze stron, komunikaty parków | `safety.yml` | codziennie 4:17 czasu polskiego | `latest` | `safety.json`, `closures.tsv` |
 | Baza obiektów (szczyty, schroniska, drogowskazy…) – lustro z prywatnego repozytorium aplikacji | `poi-data.yml` w `mudnavprod` | codziennie w nocy | `poi-data` | `pois.tsv.gz`, `trails.tsv.gz`, `poi-data.json` |
@@ -40,6 +41,7 @@ funkcje i stałe formatów w `tools/common.py`. Uruchamiamy z katalogu repozytor
 | `manifest.py` | katalog `maps.json` |
 | `walkgraph.py`, `walktiles.py` | graf dróg pieszych z OSM i jego zapis w kaflach MNWT + katalog `walk-tiles.json` |
 | `powiaty.py` | granice powiatów (TERYT) z wyciągu OSM → `powiaty.json` |
+| `radar.py` | radar opadów IMGW (ODIM HDF5) → klatki PNG z zakodowanym natężeniem + `weather-radar.json` |
 | `conditions.py` | komunikaty lawinowe (CAAML) → `conditions.json`, granice regionów → `avalanche-regions.json` |
 | `border_snap.py` | granice regionów dociągnięte do granicy państwa z OSM (wołane przez `conditions.py`; pole `border` w `avalanche-regions.json`) |
 | `safety.py` | `safety.json` + `closures.tsv` |
@@ -74,4 +76,4 @@ po zbudowaniu, nie czekając na kraje. Każda mapa ma komentarz „MudNav” –
 Dane © współtwórcy OpenStreetMap, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) – mapy, kafle grafu
 i zamknięcia są bazą pochodną OSM i podlegają tej samej licencji. Wysokości: SRTM (Terrain Tiles na AWS). Granice
 regionów lawinowych: EAWS, CC0. Komunikaty lawinowe: tylko fakty (stopień, wysokości, wystawy, ważność) z linkiem do
-wydawcy – bez kopiowania treści.
+wydawcy – bez kopiowania treści. Radar opadów: dane publiczne IMGW-PIB (przetworzone), z formułą źródła w `weather-radar.json`.
