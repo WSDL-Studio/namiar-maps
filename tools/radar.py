@@ -182,6 +182,49 @@ def encode_frame(values, what):
     return bytes(encode_rate(v, nodata, undetect) for v in values)
 
 
+# A rain pixel needs at least this many raining neighbours (of 8), else it is radar clutter (mountain tops, masts).
+MIN_RAIN_NEIGHBOURS = 2
+# A pixel more than this many encoded steps (63.25 per tenfold rate) above its strongest neighbour is a spike.
+SPIKE_STEPS = 32
+
+
+def despeckle(encoded, width, height):
+    """Removes radar clutter: isolated echoes become dry, single-pixel spikes are cut to their strongest neighbour.
+
+    Real showers cover several cells, while ground clutter from peaks shows as lone very strong pixels (seen over
+    the Tatras on 13.12 as purple 1 km squares). Values 0 (nodata) and 1 (dry) are kept as they are.
+    """
+    src = encoded
+    out = bytearray(src)
+    for y in range(height):
+        row = y * width
+        for x in range(width):
+            v = src[row + x]
+            if v < 2:
+                continue
+            count, peak = 0, 0
+            for dy in (-1, 0, 1):
+                yy = y + dy
+                if yy < 0 or yy >= height:
+                    continue
+                base = yy * width
+                for dx in (-1, 0, 1):
+                    if dx == 0 and dy == 0:
+                        continue
+                    xx = x + dx
+                    if 0 <= xx < width:
+                        n = src[base + xx]
+                        if n >= 2:
+                            count += 1
+                            if n > peak:
+                                peak = n
+            if count < MIN_RAIN_NEIGHBOURS:
+                out[row + x] = 1
+            elif v > peak + SPIKE_STEPS:
+                out[row + x] = peak
+    return bytes(out)
+
+
 def manifest(frames, grid, base_url, generated_at, status="ok", reason=None, summed=None, hours=3):
     """WeatherLayerManifest with the precipitation layer; `frames` = [(stamp, file name)], oldest first.
     `summed` = (file name, frame count) of the sum frame, which ends at the newest frame."""
@@ -251,7 +294,7 @@ def main(argv=None):
             values, what, where = read_odim(h5)
             os.remove(h5)
             grid = grid_from_where(where)
-            encoded = encode_frame(values, what)
+            encoded = despeckle(encode_frame(values, what), grid["width"], grid["height"])
             with open(os.path.join(a.out, name), "wb") as fh:
                 fh.write(png_grey(grid["width"], grid["height"], encoded))
             pixels[stamp] = encoded

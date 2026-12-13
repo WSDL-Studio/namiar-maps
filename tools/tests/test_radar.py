@@ -83,6 +83,21 @@ def test_manifest_with_sum():
     assert s["frames"] == [{"url": "https://x/rel/radar-sum-202612131405.png", "observedAt": "2026-12-13T14:05:00Z"}]
 
 
+def test_despeckle_removes_clutter_and_keeps_showers():
+    w = h = 6
+    g = [1] * (w * h)
+    g[1 * w + 1] = 200                    # lone strong echo: clutter
+    for y in (3, 4):                      # a 2x3 shower
+        for x in (2, 3, 4):
+            g[y * w + x] = 120
+    g[4 * w + 3] = 230                    # a spike inside the shower
+    g[0] = 0                              # nodata stays
+    out = r.despeckle(bytes(g), w, h)
+    assert out[1 * w + 1] == 1
+    assert out[3 * w + 2] == 120 and out[3 * w + 4] == 120
+    assert out[4 * w + 3] == 120
+    assert out[0] == 0
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
