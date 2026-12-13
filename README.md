@@ -41,7 +41,7 @@ funkcje i stałe formatów w `tools/common.py`. Uruchamiamy z katalogu repozytor
 | `manifest.py` | katalog `maps.json` |
 | `walkgraph.py`, `walktiles.py` | graf dróg pieszych z OSM i jego zapis w kaflach MNWT + katalog `walk-tiles.json` |
 | `powiaty.py` | granice powiatów (TERYT) z wyciągu OSM → `powiaty.json` |
-| `radar.py` | radar opadów IMGW (ODIM HDF5) → klatki PNG z zakodowanym natężeniem + `weather-radar.json` |
+| `radar.py` | radar opadów IMGW (ODIM HDF5) → klatki PNG z zakodowanym natężeniem, klatka sumy opadu z całego okna + `weather-radar.json` |
 | `conditions.py` | komunikaty lawinowe (CAAML) → `conditions.json`, granice regionów → `avalanche-regions.json` |
 | `border_snap.py` | granice regionów dociągnięte do granicy państwa z OSM (wołane przez `conditions.py`; pole `border` w `avalanche-regions.json`) |
 | `safety.py` | `safety.json` + `closures.tsv` |

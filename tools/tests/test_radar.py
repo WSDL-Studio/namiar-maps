@@ -58,6 +58,31 @@ def test_manifest_shape():
     assert off["layers"][0]["status"] == "unavailable" and off["layers"][0]["reason"] == "down"
 
 
+
+def test_png_read_back():
+    pixels = bytes([0, 1, 2, 100, 200, 255])
+    assert r.png_grey_read(r.png_grey(3, 2, pixels)) == (3, 2, pixels)
+
+
+def test_sum_of_frames():
+    two = r.encode_rate(2.0)                          # 2 mm/h for 5 minutes = 1/6 mm
+    frames = [bytes([two, 1, two, 0]), bytes([two, 1, 1, two])] * 6   # 12 frames = 1 hour
+    out = r.accumulate(frames)
+    assert abs(r.decode_rate(out[0]) - 2.0) < 0.05     # 2 mm/h for the whole hour
+    assert out[1] == 1                                 # covered all the time, dry
+    assert abs(r.decode_rate(out[2]) - 1.0) < 0.03     # raining half the time
+    assert out[3] == 0                                 # one frame without coverage: unknown, not dry
+
+
+def test_manifest_with_sum():
+    frames = [("202612131400", "radar-202612131400.png"), ("202612131405", "radar-202612131405.png")]
+    m = r.manifest(frames, {"width": 1}, "https://x/rel/", "t", summed=("radar-sum-202612131405.png", 2), hours=3)
+    s = m["layers"][1]
+    assert s["id"] == r.SUM_LAYER_ID and s["kind"] == "radar_precipitation_sum"
+    assert s["frameCount"] == 2 and s["expectedFrames"] == 36 and s["windowSeconds"] == 10800
+    assert s["frames"] == [{"url": "https://x/rel/radar-sum-202612131405.png", "observedAt": "2026-12-13T14:05:00Z"}]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

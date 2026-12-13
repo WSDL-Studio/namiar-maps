@@ -13,6 +13,10 @@ not colours. Pixel encoding "log-rate-v1" (mirrored in the app, `RadarGrid`):
     1      covered, no echo (undetect)
     2..255 rain rate in mm/h: rate = 0.01 * 10 ** ((v - 2) / 63.25), i.e. 0.01 .. 100 mm/h
 
+Besides the frames, one "sum" frame: precipitation accumulated over the frames of the window (mm, same encoding with
+mm instead of mm/h), so the app can say how much has fallen along a route. A pixel outside coverage in any frame is
+0 there: an unknown sum is never shown as a dry one. The layer says how many frames went into it.
+
 Data licence: IMGW-PIB public data (danepubliczne.imgw.pl), free reuse with attribution; the attribution text is in
 the manifest and the app shows it with the layer.
 """
@@ -32,6 +36,7 @@ UA = "Namiar-maps/1.0 (+https://github.com/WSDL-Studio/namiar-maps)"
 ATTRIBUTION = ("Źródłem pochodzenia danych jest Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy. "
                "Dane Instytutu Meteorologii i Gospodarki Wodnej – Państwowego Instytutu Badawczego zostały przetworzone.")
 LAYER_ID = "radar"
+SUM_LAYER_ID = "radar-sum"
 ENCODING = "log-rate-v1"
 STEPS_PER_DECADE = 63.25
 MIN_RATE = 0.01
@@ -93,6 +98,49 @@ def png_grey(width, height, pixels):
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
+def png_grey_read(data):
+    """Pixels of a PNG written by png_grey (8-bit grey, filter 0 on every row): (width, height, bytes)."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos, width, height, idat = 8, 0, 0, b""
+    while pos < len(data):
+        n = struct.unpack(">I", data[pos:pos + 4])[0]
+        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + n]
+        if kind == b"IHDR":
+            width, height, depth, colour = struct.unpack(">IIBB", body[:10])
+            if depth != 8 or colour != 0:
+                raise ValueError("not an 8-bit grey PNG")
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + n
+    raw = zlib.decompress(idat)
+    rows = []
+    for r in range(height):
+        row = raw[r * (width + 1):(r + 1) * (width + 1)]
+        if row[0] != 0:
+            raise ValueError("unsupported PNG filter")
+        rows.append(row[1:])
+    return width, height, b"".join(rows)
+
+
+def accumulate(frames):
+    """Sum frame (encoded bytes) of equally long frames: rain rate x frame length, 0 where any frame lacks coverage."""
+    hours = FRAME_SECONDS / 3600.0
+    n = len(frames[0])
+    out = bytearray(n)
+    table = [0.0, 0.0] + [decode_rate(v) * hours for v in range(2, 256)]
+    for i in range(n):
+        total, covered = 0.0, True
+        for f in frames:
+            v = f[i]
+            if v == 0:
+                covered = False
+                break
+            total += table[v]
+        out[i] = encode_rate(total) if covered else 0
+    return bytes(out)
+
+
 def frame_stamp(file_name):
     """'2026121305250000dBR.sri.h5' -> '202612130525' (UTC)."""
     return file_name[:12]
@@ -134,8 +182,9 @@ def encode_frame(values, what):
     return bytes(encode_rate(v, nodata, undetect) for v in values)
 
 
-def manifest(frames, grid, base_url, generated_at, status="ok", reason=None):
-    """WeatherLayerManifest with one precipitation layer; `frames` = [(stamp, file name)], oldest first."""
+def manifest(frames, grid, base_url, generated_at, status="ok", reason=None, summed=None, hours=3):
+    """WeatherLayerManifest with the precipitation layer; `frames` = [(stamp, file name)], oldest first.
+    `summed` = (file name, frame count) of the sum frame, which ends at the newest frame."""
     layer = {
         "id": LAYER_ID, "kind": "radar_precipitation", "source": "imgw.polcomp.sri",
         "attribution": ATTRIBUTION, "status": status, "maxLagSeconds": 2 * FRAME_SECONDS,
@@ -144,8 +193,18 @@ def manifest(frames, grid, base_url, generated_at, status="ok", reason=None):
     }
     if reason:
         layer["reason"] = reason
+    layers = [layer]
+    if summed and frames:
+        name, count = summed
+        layers.append({
+            "id": SUM_LAYER_ID, "kind": "radar_precipitation_sum", "source": "imgw.polcomp.sri",
+            "attribution": ATTRIBUTION, "status": "ok", "maxLagSeconds": 2 * FRAME_SECONDS,
+            "windowSeconds": int(hours * 3600), "frameCount": count, "expectedFrames": int(hours * 3600 // FRAME_SECONDS),
+            "grid": grid,
+            "frames": [{"url": base_url.rstrip("/") + "/" + name, "observedAt": stamp_iso(frames[-1][0])}],
+        })
     return {"schemaVersion": 1, "region": "pl", "revision": frames[-1][0] if frames else "empty",
-            "generatedAt": generated_at, "layers": [layer]}
+            "generatedAt": generated_at, "layers": layers}
 
 
 def main(argv=None):
@@ -174,9 +233,15 @@ def main(argv=None):
         listing = []
     wanted = wanted_stamps(listing if isinstance(listing, list) else [], a.hours)
     frames, grid = [], old_grid
+    pixels = {}
     for stamp, url in wanted:
         name = f"radar-{stamp}.png"
         if name in old and grid:
+            try:
+                # Pixels of a frame published before: needed for the sum, fetched back from the release.
+                pixels[stamp] = png_grey_read(http_get(old[name]["url"], timeout=60, retries=2, ua=UA))[2]
+            except Exception as ex:  # noqa: BLE001 – the sum just has one frame less
+                log("published frame", stamp, "not read back:", ex)
             frames.append((stamp, name))
             continue
         try:
@@ -186,19 +251,28 @@ def main(argv=None):
             values, what, where = read_odim(h5)
             os.remove(h5)
             grid = grid_from_where(where)
+            encoded = encode_frame(values, what)
             with open(os.path.join(a.out, name), "wb") as fh:
-                fh.write(png_grey(grid["width"], grid["height"], encode_frame(values, what)))
+                fh.write(png_grey(grid["width"], grid["height"], encoded))
+            pixels[stamp] = encoded
             frames.append((stamp, name))
         except Exception as ex:  # noqa: BLE001 – one broken frame becomes a gap, not a failed run
             log("frame", stamp, "skipped:", ex)
     status, reason = "ok", None
     if not frames:
         status, reason = "unavailable", "IMGW radar composite not available"
-    doc = manifest(frames, grid or {}, a.base_url, now_iso, status, reason)
+    summed = None
+    usable = [pixels[s] for s, _ in frames if s in pixels and grid and len(pixels[s]) == grid["width"] * grid["height"]]
+    if usable:
+        sum_name = f"radar-sum-{frames[-1][0]}.png"
+        with open(os.path.join(a.out, sum_name), "wb") as fh:
+            fh.write(png_grey(grid["width"], grid["height"], accumulate(usable)))
+        summed = (sum_name, len(usable))
+    doc = manifest(frames, grid or {}, a.base_url, now_iso, status, reason, summed, a.hours)
     with open(os.path.join(a.out, "weather-radar.json"), "w", encoding="utf-8") as fh:
         json.dump(doc, fh, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(a.out, "keep.txt"), "w") as fh:
-        fh.write("\n".join(n for _, n in frames))
+        fh.write("\n".join([n for _, n in frames] + ([summed[0]] if summed else [])))
     log(f"frames: {len(frames)} (new: {sum(1 for _, n in frames if n not in old)}), newest: {frames[-1][0] if frames else '-'}")
     return 0 if frames else 1
 
