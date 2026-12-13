@@ -16,6 +16,7 @@ po obu stronach + nowy plik wzorcowy).
 | Kafle wektorowe regionów dla nowej mapy (MapLibre, próba) | `vector-tiles.yml` | tylko ręcznie (`regions`: identyfikatory z `maps.json` albo `ranges` = wszystkie pasma) | `vector-tiles` | `<region>.mbtiles`, `<region>.shade.png`, `<region>.shade-noc.png`, `region-<region>.json`, katalog `vector-tiles.json`. Budowa korzysta z kodu prywatnego repozytorium aplikacji – wymaga sekretu `NAMIAR_APP_READ` (token „Contents: Read-only” do `WSDL-Studio/namiar`) |
 | Komunikaty lawinowe (TOPR, HZS, GOPR) w postaci do malowania na mapie + granice regionów EAWS | `conditions.yml` | co godzinę w sezonie (listopad–maj), ręcznie z komunikatem testowym | `conditions` | `conditions.json`, `avalanche-regions.json` |
 | Radar opadów IMGW (kompozyt POLCOMP, natężenie opadu co 5 min, ostatnie 3 h) jako klatki z wartościami do kolorowania w telefonie | `weather-radar.yml` | co 4 godziny, ręcznie | `weather-radar` | `weather-radar.json`, `radar-<czas>.png` |
+| Prognoza IMGW COSMO 2,8 km dla punktów siatki w pasmach górskich (temperatura, porywy, wiatr, opad, chmury, 48 h) | `cosmo.yml` | ręcznie | `weather-cosmo` | `cosmo-forecast.bin.gz` |
 | Granice powiatów z OSM (do dopasowania ostrzeżeń IMGW do trasy; bez danych IMGW) | `powiaty.yml` | 5. dnia miesiąca, ręcznie | `conditions` | `powiaty.json` |
 | Checker bezpieczeństwa: zamknięte szlaki z OSM, stopień lawinowy ze stron, komunikaty parków | `safety.yml` | codziennie 4:17 czasu polskiego | `latest` | `safety.json`, `closures.tsv` |
 | Baza obiektów (szczyty, schroniska, drogowskazy…) – lustro z prywatnego repozytorium aplikacji | `poi-data.yml` w `mudnavprod` | codziennie w nocy | `poi-data` | `pois.tsv.gz`, `trails.tsv.gz`, `poi-data.json` |
@@ -42,6 +43,7 @@ funkcje i stałe formatów w `tools/common.py`. Uruchamiamy z katalogu repozytor
 | `walkgraph.py`, `walktiles.py` | graf dróg pieszych z OSM i jego zapis w kaflach MNWT + katalog `walk-tiles.json` |
 | `powiaty.py` | granice powiatów (TERYT) z wyciągu OSM → `powiaty.json` |
 | `radar.py` | radar opadów IMGW (ODIM HDF5) → klatki PNG z zakodowanym natężeniem, klatka sumy opadu z całego okna + `weather-radar.json` |
+| `cosmo.py` | prognoza IMGW COSMO 2,8 km (GRIB) → punkty siatki w pasmach górskich z `maps.json`: temperatura, porywy, wiatr, opad, chmury; `cosmo-forecast.bin.gz` (workflow „COSMO forecast”, wydanie `weather-cosmo`) |
 | `conditions.py` | komunikaty lawinowe (CAAML) → `conditions.json`, granice regionów → `avalanche-regions.json` |
 | `border_snap.py` | granice regionów dociągnięte do granicy państwa z OSM (wołane przez `conditions.py`; pole `border` w `avalanche-regions.json`) |
 | `safety.py` | `safety.json` + `closures.tsv` |
