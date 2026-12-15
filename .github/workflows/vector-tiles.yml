@@ -36,8 +36,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Keep in step with android.yml of the app repository (Robolectric android-all for the SDK its tests run on).
-  ROBOLECTRIC_ANDROID_ALL: 15-robolectric-12650502-i7
   CATALOGUE_BASE: https://github.com/${{ github.repository }}/releases/download/latest
 
 jobs:
@@ -104,27 +102,13 @@ jobs:
           sudo apt-get update -qq -o Acquire::Retries=3
           sudo apt-get install -y -qq -o Acquire::Retries=3 tippecanoe python3-shapely python3-numpy python3-pil unzip
           tippecanoe --version
-      - name: Robolectric android-all (cache)
-        id: robolectric
-        uses: actions/cache@v4
-        with:
-          path: ~/robolectric-deps
-          key: robolectric-${{ env.ROBOLECTRIC_ANDROID_ALL }}
-      - name: Robolectric android-all (download with retries)
-        if: steps.robolectric.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p ~/robolectric-deps
-          f="android-all-instrumented-${ROBOLECTRIC_ANDROID_ALL}.jar"
-          curl -sSfL --retry 5 --retry-all-errors --retry-delay 15 -o ~/robolectric-deps/"$f" \
-            "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/${ROBOLECTRIC_ANDROID_ALL}/$f"
       - name: Build ${{ matrix.region }}
         env:
           REGION: ${{ matrix.region }}
           NAMIAR_MAPS_BASE: ${{ env.CATALOGUE_BASE }}
-          # The app build fetches its bundled data (poi-data release of the app repository) when it is missing.
+          # The export reads the app's object database; the app's checkAppData task fetches it from the poi-data release.
           GITHUB_TOKEN: ${{ secrets.NAMIAR_APP_READ }}
         run: |
-          export MUDNAV_ROBOLECTRIC_DEPS="$HOME/robolectric-deps"
           export STATS_DIR="$RUNNER_TEMP/vt-stats"; mkdir -p "$STATS_DIR"
           # Resources of the runner, for the measurements: CPUs, memory, free disk.
           { echo "runner: $(nproc) CPU, $(free -g | awk '/Mem:/ {print $2}') GB RAM, $(df -h "$RUNNER_TEMP" | awk 'NR==2 {print $4}') free"; } | tee -a "$GITHUB_STEP_SUMMARY"
