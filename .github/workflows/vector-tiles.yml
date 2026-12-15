@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       regions:
-        description: 'Region ids from maps.json, space separated; "ranges" = every mountain range, "countries" = every country'
+        description: 'Set ids, space separated (maps.json ids or shared zones "styk-..."); "ranges" = every mountain range and zone, "countries" = every country'
         required: true
         default: "tatry"
       release:
@@ -45,27 +45,30 @@ jobs:
     outputs:
       regions: ${{ steps.pick.outputs.regions }}
     steps:
+      - name: Check the secret
+        env:
+          APP_READ: ${{ secrets.NAMIAR_APP_READ }}
+        run: |
+          if [ -z "$APP_READ" ]; then echo "::error::Secret NAMIAR_APP_READ is missing (Contents: Read-only on WSDL-Studio/namiar)"; exit 1; fi
+      # The plan of the sets lives with the generator in the app repository (tools/mapa-proba/regiony.py): ranges whose
+      # boxes overlap build every shared place once, as a nested range or a shared "zone" set ("ranges" builds both).
+      - uses: actions/checkout@v4
+        with:
+          repository: WSDL-Studio/namiar
+          ref: ${{ inputs.app_ref }}
+          token: ${{ secrets.NAMIAR_APP_READ }}
+          persist-credentials: false
+          sparse-checkout: tools/mapa-proba
       - name: Pick regions
         id: pick
         env:
           WANTED: ${{ inputs.regions }}
         run: |
-          curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o maps.json "$CATALOGUE_BASE/maps.json"
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os, sys
-          known = json.load(open("maps.json"))["regions"]
-          wanted = os.environ["WANTED"].split()
-          if wanted == ["ranges"]:
-              # Mountain ranges are the regions with a terrain model (tile levels to 15).
-              wanted = [r["id"] for r in known if r.get("demFile")]
-          elif wanted == ["countries"]:
-              # Countries: tile levels to 14, without their ranges' boxes (tools/mapa-proba/region.sh).
-              wanted = [r["id"] for r in known if not r.get("demFile")]
-          unknown = sorted(set(wanted) - {r["id"] for r in known})
-          if unknown or not wanted:
-              sys.exit(f"::error::Unknown or missing regions: {unknown}")
-          print("regions=" + json.dumps(wanted))
-          PY
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o "$RUNNER_TEMP/maps.json" "$CATALOGUE_BASE/maps.json"
+          # Unknown ids fail here; a range named alone comes with the shared zones it cuts out.
+          ids=$(python3 -I tools/mapa-proba/regiony.py "$RUNNER_TEMP/maps.json" --ids "$WANTED")
+          echo "Sets to build: $ids" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "regions=$ids" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
