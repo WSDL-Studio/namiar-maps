@@ -3,6 +3,8 @@ name: Vector tiles
 # Builds the MapLibre vector tiles of map regions and publishes them in the release "vector-tiles", where the app
 # downloads them from. The tiles come from the published map files and from the app's own code that draws the current
 # map (WSDL-Studio/namiar, tools/mapa-proba/region.sh), so both maps show the same objects.
+# Trial builds (a country, a new tile layout) go to the release "vector-tiles-test", which the app never reads; each job
+# also records its time, peak memory, disk use and size per tile level (job summary and artifact "measurements-<id>").
 #
 # The build lives here, not in the app repository: Actions minutes of a public repository are free, and a region takes
 # tens of minutes. The app repository is private, so the workflow needs the secret NAMIAR_APP_READ: a fine-grained
@@ -12,9 +14,15 @@ on:
   workflow_dispatch:
     inputs:
       regions:
-        description: 'Region ids from maps.json, space separated; "ranges" = every mountain range'
+        description: 'Region ids from maps.json, space separated; "ranges" = every mountain range, "countries" = every country'
         required: true
         default: "tatry"
+      release:
+        description: 'Where to publish: "vector-tiles" (read by the app) or "vector-tiles-test" (trial builds, the app never reads it)'
+        required: true
+        default: "vector-tiles-test"
+        type: choice
+        options: [vector-tiles-test, vector-tiles]
       app_ref:
         description: "Branch or tag of WSDL-Studio/namiar to build with"
         required: true
@@ -24,7 +32,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: vector-tiles
+  group: vector-tiles-${{ inputs.release }}
   cancel-in-progress: false
 
 env:
@@ -50,8 +58,11 @@ jobs:
           known = json.load(open("maps.json"))["regions"]
           wanted = os.environ["WANTED"].split()
           if wanted == ["ranges"]:
-              # Mountain ranges are the regions with a terrain model; whole countries are too large for deep tiles.
+              # Mountain ranges are the regions with a terrain model (tile levels to 15).
               wanted = [r["id"] for r in known if r.get("demFile")]
+          elif wanted == ["countries"]:
+              # Countries: tile levels to 14, without their ranges' boxes (tools/mapa-proba/region.sh).
+              wanted = [r["id"] for r in known if not r.get("demFile")]
           unknown = sorted(set(wanted) - {r["id"] for r in known})
           if unknown or not wanted:
               sys.exit(f"::error::Unknown or missing regions: {unknown}")
@@ -61,7 +72,8 @@ jobs:
   build:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    # A country is one long job (the limit of a hosted runner is 6 h).
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -113,20 +125,39 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.NAMIAR_APP_READ }}
         run: |
           export MUDNAV_ROBOLECTRIC_DEPS="$HOME/robolectric-deps"
+          export STATS_DIR="$RUNNER_TEMP/vt-stats"; mkdir -p "$STATS_DIR"
+          # Resources of the runner, for the measurements: CPUs, memory, free disk.
+          { echo "runner: $(nproc) CPU, $(free -g | awk '/Mem:/ {print $2}') GB RAM, $(df -h "$RUNNER_TEMP" | awk 'NR==2 {print $4}') free"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          # Disk use is sampled every minute: the export of a country is the biggest unknown.
+          ( peak=0; while sleep 60; do d=$(du -sm "$RUNNER_TEMP/vt" 2>/dev/null | cut -f1); d=${d:-0}
+              if [ "$d" -gt "$peak" ]; then peak=$d; echo "work dir peak: $peak MB" > "$STATS_DIR/disk-peak.txt"; fi; done ) &
           tools/mapa-proba/region.sh "$REGION" "$RUNNER_TEMP/vt" "$RUNNER_TEMP/vt-out"
           ls -la "$RUNNER_TEMP/vt-out"
+      - name: Measurements of ${{ matrix.region }}
+        if: ${{ always() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/vt-stats"
+          du -sm "$RUNNER_TEMP/vt" 2>/dev/null | cut -f1 | sed 's/^/work dir at the end: /; s/$/ MB/' >> "$RUNNER_TEMP/vt-stats/${{ matrix.region }}.time.txt" || true
+          { echo "### ${{ matrix.region }}"; echo '```'; cat "$RUNNER_TEMP"/vt-stats/disk-peak.txt 2>/dev/null; cat "$RUNNER_TEMP"/vt-stats/*.time.txt 2>/dev/null; cat "$RUNNER_TEMP"/vt-stats/*.levels.json 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: measurements-${{ matrix.region }}
+          path: ${{ runner.temp }}/vt-stats
+          if-no-files-found: ignore
       - name: Publish the region's files
         env:
           GH_TOKEN: ${{ github.token }}
           R: ${{ github.repository }}
+          REL: ${{ inputs.release }}
         run: |
           cd "$RUNNER_TEMP/vt-out"
-          gh release view vector-tiles --repo "$R" >/dev/null 2>&1 || gh release create vector-tiles --repo "$R" --prerelease \
-            --title "Namiar – vector map tiles (trial)" \
+          gh release view "$REL" --repo "$R" >/dev/null 2>&1 || gh release create "$REL" --repo "$R" --prerelease \
+            --title "Namiar – vector map tiles ($REL)" \
             --notes "Vector tiles of the map regions for the MapLibre map of the app. Data © OpenStreetMap contributors (ODbL)."
           # The region's own description goes up last; the catalogue job lists only regions that have one.
-          gh release upload vector-tiles $(ls | grep -v '\.json$') --repo "$R" --clobber
-          for f in *.json; do cp "$f" "region-$f"; gh release upload vector-tiles "region-$f" --repo "$R" --clobber; done
+          gh release upload "$REL" $(ls | grep -v '\.json$') --repo "$R" --clobber
+          for f in *.json; do cp "$f" "region-$f"; gh release upload "$REL" "region-$f" --repo "$R" --clobber; done
 
   catalogue:
     # One writer of vector-tiles.json after all regions: parallel builds would overwrite each other's entries.
@@ -139,8 +170,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           R: ${{ github.repository }}
+          REL: ${{ inputs.release }}
         run: |
-          gh release download vector-tiles --repo "$R" --pattern 'region-*.json' --pattern vector-tiles.json --dir . 2>/dev/null || true
+          gh release download "$REL" --repo "$R" --pattern 'region-*.json' --pattern vector-tiles.json --dir . 2>/dev/null || true
           python3 - <<'PY'
           import glob, json, os
           catalogue = json.load(open("vector-tiles.json")) if os.path.exists("vector-tiles.json") else {"regions": {}}
@@ -150,4 +182,4 @@ jobs:
           json.dump(catalogue, open("vector-tiles.json", "w"), indent=1)
           print(sorted(catalogue["regions"]))
           PY
-          gh release upload vector-tiles vector-tiles.json --repo "$R" --clobber
+          gh release upload "$REL" vector-tiles.json --repo "$R" --clobber
