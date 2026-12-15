@@ -2,7 +2,7 @@ name: Weather radar (IMGW precipitation frames for the app)
 
 # Publishes the last 3 hours of the IMGW-PIB radar composite (surface rain rate, a frame every 5 minutes) as small
 # value-encoded PNGs plus weather-radar.json in the release "weather-radar". Format and encoding: tools/radar.py.
-# Frames already published are not downloaded again; frames older than the window are removed from the release.
+# Reuse earlier PNGs, verify the release and retain the preceding window during rotation.
 # GitHub does not guarantee schedule times, so the app treats old frames as a gap (maxLagSeconds), never as current.
 # Run hourly at minute 17 UTC. Keep the 5-minute frames and the original freshness threshold.
 on:
@@ -20,39 +20,42 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TAG: weather-radar
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Offline publication tests
+        run: |
+          python3 tools/tests/test_radar.py
+          node tools/tests/test-publish-radar.mjs
       - name: Dependencies
         run: pip install h5py==3.12.1
-      - name: Previous manifest
-        run: gh release download "$TAG" -p weather-radar.json -O prev.json || true
-      - name: Frames
-        id: build
+      - name: Require the last published manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 tools/radar.py --out out --keep-manifest prev.json \
-            --base-url "https://github.com/${{ github.repository }}/releases/download/$TAG" || echo "failed=1" >> "$GITHUB_OUTPUT"
-          cat out/weather-radar.json | head -c 600 >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload new frames and the manifest
-        uses: ./.github/actions/release-upload
-        with:
-          tag: weather-radar
-          title: "Weather radar (IMGW)"
-          notes: "Radar frames for the Namiar app – overwritten every run. Source: IMGW-PIB public data, processed."
-          files: out/radar-*.png out/weather-radar.json
-      - name: Remove frames outside the window
+          mkdir previous
+          gh release download weather-radar -p weather-radar.json -D previous
+      - name: Stage radar data
         run: |
-          gh release view "$TAG" --json assets -q '.assets[].name' | grep '^radar-.*\.png$' | while read -r a; do
-            grep -qx "$a" out/keep.txt || gh release delete-asset "$TAG" "$a" -y
-          done
-      - name: Red run when IMGW gave no frames
-        if: steps.build.outputs.failed == '1'
-        run: |
-          echo "::error::No radar frame from IMGW – the manifest says the layer is unavailable."
-          exit 1
+          set -euo pipefail
+          python3 tools/radar.py --out out --keep-manifest previous/weather-radar.json \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/weather-radar"
+      - name: Verify frames and publish manifest last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/publish-radar.mjs github
+      - name: Mirror verified data to DEV weather R2
+        if: vars.RADAR_R2_DEV == 'true' && github.ref == 'refs/heads/main'
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: node tools/publish-radar.mjs r2

@@ -4,7 +4,7 @@ Usage:
     python3 tools/radar.py --out OUT_DIR --base-url URL [--keep-manifest OLD.json] [--hours 3]
 
 Reads the IMGW public product list (COMPO_SRI.comp.sri, a new frame every 5 minutes), downloads the ODIM HDF5 files
-of the last `--hours` that are not yet published, and writes for each one a small greyscale PNG with encoded values
+of the last `--hours` that are not yet published, stages the reused PNGs, and writes for each new frame a small greyscale PNG with encoded values
 plus `weather-radar.json` (the WeatherLayerManifest the app reads, `docs/POGODA_NA_MAPIE.md` in the app repository).
 
 The phone colours the frames itself (one palette for every theme, red-only in "moro noc"), so values are published,
@@ -250,6 +250,10 @@ def manifest(frames, grid, base_url, generated_at, status="ok", reason=None, sum
             "generatedAt": generated_at, "layers": layers}
 
 
+class GridMismatch(ValueError):
+    """A window cannot mix two different projections."""
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", required=True)
@@ -275,16 +279,29 @@ def main(argv=None):
         log("IMGW product list failed:", ex)
         listing = []
     wanted = wanted_stamps(listing if isinstance(listing, list) else [], a.hours)
-    frames, grid = [], old_grid
+    frames, grid = [], None
     pixels = {}
     for stamp, url in wanted:
         name = f"radar-{stamp}.png"
-        if name in old and grid:
+        if name in old and old_grid:
             try:
                 # Pixels of a frame published before: needed for the sum, fetched back from the release.
-                pixels[stamp] = png_grey_read(http_get(old[name]["url"], timeout=60, retries=2, ua=UA))[2]
-            except Exception as ex:  # noqa: BLE001 – the sum just has one frame less
-                log("published frame", stamp, "not read back:", ex)
+                expected = a.base_url.rstrip("/") + "/" + name
+                if old[name]["url"] != expected:
+                    raise ValueError("unexpected previous frame URL")
+                blob = http_get(expected, timeout=60, retries=2, ua=UA)
+                width, height, values = png_grey_read(blob)
+                if (width, height) != (old_grid["width"], old_grid["height"]):
+                    raise ValueError("previous frame size changed")
+            except Exception as ex:
+                # Do not publish a reference to a file we could not verify.
+                raise RuntimeError(f"unreadable published frame {name}") from ex
+            if grid is not None and grid != old_grid:
+                raise ValueError("mixed radar grids")
+            grid = old_grid
+            pixels[stamp] = values
+            with open(os.path.join(a.out, name), "wb") as fh:
+                fh.write(blob)
             frames.append((stamp, name))
             continue
         try:
@@ -293,12 +310,17 @@ def main(argv=None):
                 fh.write(http_get(url, timeout=60, retries=2, ua=UA))
             values, what, where = read_odim(h5)
             os.remove(h5)
-            grid = grid_from_where(where)
+            candidate = grid_from_where(where)
+            if grid is not None and candidate != grid:
+                raise GridMismatch("mixed radar grids")
+            grid = candidate
             encoded = despeckle(encode_frame(values, what), grid["width"], grid["height"])
             with open(os.path.join(a.out, name), "wb") as fh:
                 fh.write(png_grey(grid["width"], grid["height"], encoded))
             pixels[stamp] = encoded
             frames.append((stamp, name))
+        except GridMismatch:
+            raise
         except Exception as ex:  # noqa: BLE001 – one broken frame becomes a gap, not a failed run
             log("frame", stamp, "skipped:", ex)
     status, reason = "ok", None
@@ -311,12 +333,12 @@ def main(argv=None):
         with open(os.path.join(a.out, sum_name), "wb") as fh:
             fh.write(png_grey(grid["width"], grid["height"], accumulate(usable)))
         summed = (sum_name, len(usable))
-    doc = manifest(frames, grid or {}, a.base_url, now_iso, status, reason, summed, a.hours)
+    doc = manifest(frames, grid, a.base_url, now_iso, status, reason, summed, a.hours)
     with open(os.path.join(a.out, "weather-radar.json"), "w", encoding="utf-8") as fh:
         json.dump(doc, fh, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(a.out, "keep.txt"), "w") as fh:
         fh.write("\n".join([n for _, n in frames] + ([summed[0]] if summed else [])))
-    log(f"frames: {len(frames)} (new: {sum(1 for _, n in frames if n not in old)}), newest: {frames[-1][0] if frames else '-'}")
+    log(f"frames: {len(frames)} (including verified reused frames), newest: {frames[-1][0] if frames else '-'}")
     return 0 if frames else 1
 
 
