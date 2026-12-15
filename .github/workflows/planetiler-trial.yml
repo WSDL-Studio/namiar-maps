@@ -1,0 +1,207 @@
+name: Planetiler trial
+
+# Trial of a map layout that scales to more countries: one seamless tile pyramid built straight from OSM data with
+# Planetiler (planetiler/NamiarProfile.java), instead of one tile set per country box made from the Mapsforge map
+# files. Neighbouring countries then share every border tile, so there are no seams, duplicates or empty strips.
+#
+# It measures time, peak memory, disk use and size per tile level (job summary, artifact "planetiler-trial") and
+# publishes small windows around borders and range edges to the release "vector-tiles-test", which the app never
+# reads, for side-by-side images with today's tiles. Nothing here touches the published maps.
+#
+# The app's theme (which tags the style draws, which ways are areas) comes from the private app repository: secret
+# NAMIAR_APP_READ, as in vector-tiles.yml. Logs of this workflow are public; it prints tool output only.
+on:
+  workflow_dispatch:
+    inputs:
+      countries:
+        description: "Geofabrik extracts in europe/, space separated"
+        required: true
+        default: "poland czech-republic slovakia"
+      maxzoom:
+        description: "Deepest tile level (14 = the country maps today)"
+        required: true
+        default: "14"
+      app_ref:
+        description: "Branch or tag of WSDL-Studio/namiar to take the theme from"
+        required: true
+        default: "main"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: planetiler-trial
+  cancel-in-progress: false
+
+env:
+  WRITER: https://repo1.maven.org/maven2/org/mapsforge/mapsforge-map-writer/0.21.0/mapsforge-map-writer-0.21.0-jar-with-dependencies.jar
+  # The 0.10 line is the last one that runs on Java 21 (0.11 needs Java 25).
+  PLANETILER: https://github.com/onthegomap/planetiler/releases/download/v0.10.2/planetiler.jar
+  # Windows for the comparison images: borders with a country outside the build, borders inside it, a range, a city.
+  WINDOWS: >-
+    tatry=19.80,49.15,20.20,49.32
+    krakow=19.85,50.00,20.10,50.12
+    sturovo=18.55,47.74,18.90,47.88
+    lucenec=19.50,48.20,19.85,48.40
+    cieszyn=18.50,49.68,18.75,49.80
+    karkonosze=15.45,50.68,15.85,50.82
+    javorina=17.55,48.80,17.80,48.92
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      countries: ${{ steps.pick.outputs.countries }}
+    steps:
+      - id: pick
+        env:
+          WANTED: ${{ inputs.countries }}
+        run: |
+          echo "countries=$(python3 -c 'import json, os; print(json.dumps(os.environ["WANTED"].split()))')" >> "$GITHUB_OUTPUT"
+
+  download:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        country: ${{ fromJson(needs.plan.outputs.countries) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/osm-download
+        with:
+          country: ${{ matrix.country }}
+
+  build:
+    needs: download
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Check the secret
+        env:
+          APP_READ: ${{ secrets.NAMIAR_APP_READ }}
+        run: |
+          if [ -z "$APP_READ" ]; then echo "::error::Secret NAMIAR_APP_READ is missing (Contents: Read-only on WSDL-Studio/namiar)"; exit 1; fi
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: WSDL-Studio/namiar
+          ref: ${{ inputs.app_ref }}
+          token: ${{ secrets.NAMIAR_APP_READ }}
+          persist-credentials: false
+          path: app-repo
+          sparse-checkout: app/src/main/assets/mudnav-theme
+      - name: Disk space
+        run: |
+          # Tools of the hosted image this job never uses: about 30 GB more room for the OSM data and Planetiler's files.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Tools (osmium, Python libraries, tag mapping)
+        uses: ./.github/actions/map-tools
+        with:
+          writer-url: ${{ env.WRITER }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: osm-*
+          merge-multiple: true
+      - name: OSM data, prepared as for the country maps
+        env:
+          COUNTRIES: ${{ inputs.countries }}
+        run: |
+          export PS4='+ $(date -u +%H:%M:%S) '
+          set -x
+          mkdir -p stats; start=$(date +%s)
+          files=(); for c in $COUNTRIES; do files+=("$c.osm.pbf"); done
+          ls -la "${files[@]}"
+          # Extracts made at different times hold the same border objects in different versions: apply-changes keeps
+          # the newest one (as maps.yml does for the mountain ranges).
+          if [ ${#files[@]} -gt 1 ]; then osmium apply-changes "${files[@]}" -o in.osm.pbf; else mv "${files[0]}" in.osm.pbf; fi
+          rm -f "${files[@]}"
+          # From here on the same steps as the country maps in maps.yml (job "countries", step "Odchudzenie danych").
+          osmium tags-filter in.osm.pbf \
+            nwr/highway nwr/railway nwr/aeroway nwr/aerialway nwr/waterway nwr/natural nwr/landuse nwr/leisure \
+            nwr/amenity nwr/tourism nwr/historic nwr/man_made nwr/place nwr/sport nwr/shop nwr/military nwr/water \
+            nwr/wetland nwr/mountain_pass nwr/piste:type nwr/power=line,minor_line,tower nwr/name \
+            r/route r/boundary=administrative,national_park,protected_area r/type=multipolygon \
+            -o slim.osm.pbf --overwrite
+          osmium tags-filter in.osm.pbf r/route=hiking,foot -o hiking.osm.pbf
+          python3 tools/trails.py hiking.osm.pbf trails.osm.pbf
+          osmium tags-filter in.osm.pbf denotation=natural_monument waterway=waterfall natural=waterfall natural=spring \
+            historic=wayside_shrine,wayside_cross,memorial man_made=tower w/waterway=stream,river -o extra-src.osm.pbf
+          python3 tools/extra_pois.py extra-src.osm.pbf extra.osm.pbf
+          osmium tags-filter in.osm.pbf nwr/natural=water nwr/landuse=reservoir,basin -o water-src.osm.pbf
+          python3 tools/water_labels.py water-src.osm.pbf water.osm.pbf
+          osmium tags-filter in.osm.pbf r/boundary=national_park,protected_area r/leisure=nature_reserve -o prot-src.osm.pbf
+          python3 tools/protected.py prot-src.osm.pbf prot.osm.pbf
+          osmium tags-filter in.osm.pbf w/building -o bsrc.osm.pbf
+          MUDNAV_BUILDING_SIMPLIFY_M=0.7 python3 tools/buildings.py bsrc.osm.pbf bways.osm.pbf
+          osmium getid -r -I bways.osm.pbf bsrc.osm.pbf -o bfull.osm.pbf
+          osmium cat bfull.osm.pbf -t node -o bnodes.osm.pbf
+          rm in.osm.pbf bsrc.osm.pbf bfull.osm.pbf
+          osmium merge slim.osm.pbf trails.osm.pbf extra.osm.pbf prot.osm.pbf bnodes.osm.pbf bways.osm.pbf water.osm.pbf -o merged.osm.pbf --overwrite
+          mv merged.osm.pbf slim.osm.pbf
+          python3 tools/areas.py slim.osm.pbf aways.osm.pbf aids.txt
+          osmium removeid -i aids.txt slim.osm.pbf -o slim-rm.osm.pbf --overwrite
+          osmium merge slim-rm.osm.pbf aways.osm.pbf -o slim.osm.pbf --overwrite
+          rm slim-rm.osm.pbf aways.osm.pbf aids.txt hiking.osm.pbf trails.osm.pbf extra-src.osm.pbf extra.osm.pbf \
+            prot-src.osm.pbf prot.osm.pbf bnodes.osm.pbf bways.osm.pbf water-src.osm.pbf water.osm.pbf
+          ls -la slim.osm.pbf
+          echo "data preparation: $(( ($(date +%s) - start) / 60 )) min, slim.osm.pbf $(( $(stat -c %s slim.osm.pbf) / 1048576 )) MB" > stats/prepare.txt
+      - name: Planetiler
+        env:
+          MAXZOOM: ${{ inputs.maxzoom }}
+        run: |
+          curl -sSfL --retry 3 -o planetiler.jar "$PLANETILER"
+          mkdir -p cls stats
+          javac -proc:none -d cls -cp planetiler.jar planetiler/NamiarProfile.java
+          echo "runner: $(nproc) CPU, $(free -g | awk '/Mem:/ {print $2}') GB RAM, $(df -h . | awk 'NR==2 {print $4}') free" > stats/runner.txt
+          # Peak disk use of Planetiler's temporary files, sampled every 30 s.
+          ( peak=0; while sleep 30; do d=$(du -sm pt-tmp 2>/dev/null | cut -f1); d=${d:-0}
+              if [ "$d" -gt "$peak" ]; then peak=$d; echo "temporary files peak: $peak MB" > stats/disk-peak.txt; fi; done ) &
+          /usr/bin/time -v -o stats/planetiler-time.txt java -Xmx10g -cp planetiler.jar:cls namiar.tiles.NamiarProfile \
+            --osm=slim.osm.pbf --tag_mapping=tag-mapping.xml \
+            --theme=app-repo/app/src/main/assets/mudnav-theme/mudnav.xml \
+            --out=trial.mbtiles --minzoom=8 --maxzoom="$MAXZOOM" --tmpdir=pt-tmp 2>&1 | grep -v "^\s*$" | tail -80
+          ls -la trial.mbtiles
+          echo "trial.mbtiles: $(( $(stat -c %s trial.mbtiles) / 1048576 )) MB" > stats/size.txt
+      - name: Levels and comparison windows
+        run: |
+          python3 -I planetiler/windows.py trial.mbtiles windows $WINDOWS | tee stats/levels.txt
+          for f in windows/*.mbtiles; do mv "$f" "windows/planetiler-$(basename "$f")"; done
+      - name: Measurements
+        if: ${{ always() }}
+        run: |
+          mkdir -p stats
+          { echo "### Planetiler trial: ${{ inputs.countries }}, z8-${{ inputs.maxzoom }}"; echo '```'
+            cat stats/runner.txt stats/prepare.txt stats/size.txt stats/disk-peak.txt 2>/dev/null
+            grep -E "Elapsed|Maximum resident|Percent of CPU" stats/planetiler-time.txt 2>/dev/null
+            cat stats/levels.txt 2>/dev/null; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: planetiler-trial
+          path: stats
+          if-no-files-found: ignore
+      - name: Publish the windows (and the whole file when it fits a release asset)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          REL: vector-tiles-test
+        run: |
+          gh release view "$REL" --repo "$R" >/dev/null 2>&1 || gh release create "$REL" --repo "$R" --prerelease \
+            --title "Namiar – vector map tiles ($REL)" \
+            --notes "Trial builds of the vector tiles; the app never reads this release. Data © OpenStreetMap contributors (ODbL)."
+          cp stats/levels.txt windows/planetiler-levels.txt
+          cp stats/planetiler-time.txt windows/planetiler-time.txt
+          gh release upload "$REL" windows/* --repo "$R" --clobber
+          # A release asset may have at most 2 GB.
+          if [ "$(stat -c %s trial.mbtiles)" -lt 2000000000 ]; then
+            mv trial.mbtiles planetiler-trial.mbtiles
+            gh release upload "$REL" planetiler-trial.mbtiles --repo "$R" --clobber
+          fi
