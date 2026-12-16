@@ -10,8 +10,9 @@ name: Planetiler trial
 #
 # The app's theme (which tags the style draws, which ways are areas) and its map-reader module (rock relief: cliffs,
 # crags, boulders, massifs on bare rock) come from the private app repository: secret NAMIAR_APP_READ, as in
-# vector-tiles.yml. Massifs need terrain heights: the DEM of every mountain range in the map catalogue. Logs of this
-# workflow are public; it prints tool output only.
+# vector-tiles.yml. Massifs need terrain heights: the DEM of every mountain range in the map catalogue. Contour lines come
+# from the terrain model too (SRTM 1", tools/contours.py run per 1° cell by planetiler/contours_cells.py) over the area of
+# the extracts (their Geofabrik polygons). Logs of this workflow are public; it prints tool output only.
 on:
   workflow_dispatch:
     inputs:
@@ -27,6 +28,10 @@ on:
         description: "Branch or tag of WSDL-Studio/namiar to take the theme and the rock relief code from"
         required: true
         default: "main"
+      contours:
+        description: "Contour lines from the terrain model"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -148,6 +153,8 @@ jobs:
           # the newest one (as maps.yml does for the mountain ranges).
           if [ ${#files[@]} -gt 1 ]; then osmium apply-changes "${files[@]}" -o in.osm.pbf; else mv "${files[0]}" in.osm.pbf; fi
           rm -f "${files[@]}"
+          # Largest node id of the OSM data itself: contour ids go right above it (see planetiler/contours_cells.py).
+          osmium fileinfo -e -g data.maxid.nodes in.osm.pbf > stats/osm-maxid.txt
           # From here on the same steps as the country maps in maps.yml (job "countries", step "Odchudzenie danych").
           osmium tags-filter in.osm.pbf \
             nwr/highway nwr/railway nwr/aeroway nwr/aerialway nwr/waterway nwr/natural nwr/landuse nwr/leisure \
@@ -178,6 +185,25 @@ jobs:
             prot-src.osm.pbf prot.osm.pbf bnodes.osm.pbf bways.osm.pbf water-src.osm.pbf water.osm.pbf
           ls -la slim.osm.pbf
           echo "data preparation: $(( ($(date +%s) - start) / 60 )) min, slim.osm.pbf $(( $(stat -c %s slim.osm.pbf) / 1048576 )) MB" > stats/prepare.txt
+      - name: Contours from the terrain model
+        if: ${{ inputs.contours }}
+        env:
+          COUNTRIES: ${{ inputs.countries }}
+        run: |
+          set -o pipefail
+          start=$(date +%s)
+          mkdir -p polys
+          for c in $COUNTRIES; do
+            curl -sSfL --retry 3 -o "polys/$c.poly" "https://download.geofabrik.de/europe/$c.poly" ||
+              curl -sSfL --retry 3 -o "polys/$c.poly" "https://download.openstreetmap.fr/polygons/europe/${c//-/_}.poly"
+          done
+          python3 -I planetiler/contours_cells.py --tools tools --poly polys/*.poly --above-id "$(cat stats/osm-maxid.txt)" \
+            --jobs "$(nproc)" --work contours-work --out contours.osm.pbf 2>&1 | grep -v "^poziomice:" | tee stats/contours-log.txt
+          osmium merge slim.osm.pbf contours.osm.pbf -o slim-ct.osm.pbf --overwrite
+          mv slim-ct.osm.pbf slim.osm.pbf
+          echo "contours: $(( ($(date +%s) - start) / 60 )) min, contours.osm.pbf $(( $(stat -c %s contours.osm.pbf) / 1048576 )) MB, heights $(du -sh dem-cache | cut -f1)" > stats/contours.txt
+          rm -rf contours-work contours.osm.pbf dem-cache
+          ls -la slim.osm.pbf
       - name: Planetiler
         env:
           MAXZOOM: ${{ inputs.maxzoom }}
@@ -207,7 +233,7 @@ jobs:
         run: |
           mkdir -p stats
           { echo "### Planetiler trial: ${{ inputs.countries }}, z8-${{ inputs.maxzoom }}"; echo '```'
-            cat stats/runner.txt stats/prepare.txt stats/size.txt stats/disk-peak.txt 2>/dev/null
+            cat stats/runner.txt stats/prepare.txt stats/contours.txt stats/size.txt stats/disk-peak.txt 2>/dev/null
             grep -E "Elapsed|Maximum resident|Percent of CPU" stats/planetiler-time.txt 2>/dev/null
             cat stats/levels.txt 2>/dev/null; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
