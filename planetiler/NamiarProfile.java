@@ -8,6 +8,7 @@ import com.onthegomap.planetiler.VectorTile;
 import com.onthegomap.planetiler.config.Arguments;
 import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
+import com.onthegomap.planetiler.geo.GeometryType;
 import com.onthegomap.planetiler.geo.TileCoord;
 import com.onthegomap.planetiler.reader.SourceFeature;
 import com.onthegomap.planetiler.reader.osm.OsmElement;
@@ -44,6 +45,7 @@ import pl.mudnav.core.country.CityCatalog;
 import pl.mudnav.core.poi.PoiIndex;
 import pl.mudnav.map.LabelRules;
 import pl.mudnav.map.RockRelief;
+import pl.mudnav.map.TrailOnPath;
 
 /**
  * Trial profile: one seamless tile pyramid with the schema the app's MapLibre style reads today (layers "w" and "n",
@@ -59,8 +61,9 @@ import pl.mudnav.map.RockRelief;
  *
  * <p>Which name the map shows where two would collide comes from map-reader's LabelRules, as on the old map: ranked
  * cities (mn_city, --cities), place names and map names next to the app's markers, sights above a marker (mn_sight,
- * --pois with the app's object database) and ridges named like a peak on them. Not ported yet: trail bands and
- * protected-area labels shown once.
+ * --pois with the app's object database) and ridges named like a peak on them. Trails follow map-reader's TrailOnPath:
+ * on a way with several trails the main colour runs on the way and the others beside it, and from app zoom 15 a trail
+ * on its own gets back the path's points its line was simplified away from.
  */
 public final class NamiarProfile implements Profile {
 
@@ -229,16 +232,102 @@ public final class NamiarProfile implements Profile {
     if (appear < 0 || first < 0 || !match(used, tags)) return;
     var a = attrs(tags);
     boolean isArea = match(area, tags) && sf.canBePolygon();
-    var f = isArea ? features.polygon("w") : (sf.canBeLine() ? features.line("w") : null);
-    if (f == null) return;
-    f.setZoomRange(first, maxZoom).setBufferPixels(16).setMinPixelSize(isArea ? 1 : 0.5).setPixelTolerance(0.25);
+    if (!isArea && !sf.canBeLine()) return;
     Object name = a.get("name");
     if (name != null) {
       int lastNamed = lastNamedTile(sf, tags, name.toString());
       if (lastNamed < first) a.remove("name");
       else if (lastNamed < maxZoom) a.put("name", ZoomFunction.maxZoom(lastNamed, name));
     }
-    a.forEach(f::setAttr);
+    for (var shown : trailLanes(a)) {
+      var f = isArea ? features.polygon("w") : features.line("w");
+      f.setZoomRange(first, maxZoom).setBufferPixels(16).setMinPixelSize(isArea ? 1 : 0.5).setPixelTolerance(0.25);
+      shown.forEach(f::setAttr);
+    }
+  }
+
+  // --- Trails on their ways (map-reader's TrailOnPath, as on the old map) ---
+
+  /** A way with several trail colours as two lines (the others beside the main one, the main one on the way). */
+  private static List<Map<String, Object>> trailLanes(Map<String, Object> attrs) {
+    int trails = 0;
+    for (String k : attrs.keySet()) if (k.startsWith("trail_")) trails++;
+    if (trails < 2) return List.of(attrs);
+    var plain = new LinkedHashMap<String, String>();
+    for (var e : attrs.entrySet()) if (e.getValue() instanceof String v) plain.put(e.getKey(), v);
+    var lanes = TrailOnPath.INSTANCE.laneTags(plain);
+    if (lanes == null) return List.of(attrs);
+    List<Map<String, Object>> out = new ArrayList<>();
+    for (var lane : lanes) {
+      var m = new HashMap<String, Object>(attrs);
+      m.keySet().removeIf(k -> k.startsWith("trail_"));
+      lane.forEach((k, v) -> { if (k.startsWith("trail_")) m.put(k, v); });
+      out.add(m);
+    }
+    return out;
+  }
+
+  /** Same point of two lines of one tile: decoded tile coordinates are exact multiples of 1/4096 px or coarser. */
+  private static long tileKey(double x, double y) {
+    return Math.round(x * 4096) << 32 | (Math.round(y * 4096) & 0xffffffffL);
+  }
+
+  /** The parts of a line feature as x, y pairs (tile pixels). */
+  private static List<double[]> lineParts(VectorTile.Feature f) throws GeometryException {
+    Geometry g = f.geometry().decode();
+    List<double[]> out = new ArrayList<>();
+    for (int i = 0; i < g.getNumGeometries(); i++) {
+      Coordinate[] c = g.getGeometryN(i).getCoordinates();
+      double[] xy = new double[c.length * 2];
+      for (int j = 0; j < c.length; j++) { xy[2 * j] = c[j].x; xy[2 * j + 1] = c[j].y; }
+      out.add(xy);
+    }
+    return out;
+  }
+
+  /** Trails on their own in layer "w" with the path's points back (TrailOnPath.restore on the old map). */
+  private static Map<String, List<VectorTile.Feature>> trailsOnPaths(Map<String, List<VectorTile.Feature>> layers) {
+    var w = layers.get("w");
+    if (w == null || w.stream().noneMatch(f -> TrailOnPath.INSTANCE.isCentredTrail(f.tags()))) return layers;
+    List<double[]> paths = new ArrayList<>();
+    for (var f : w) {
+      if (!f.tags().containsKey("highway") || f.geometry().geomType() != GeometryType.LINE) continue;
+      try {
+        paths.addAll(lineParts(f));
+      } catch (GeometryException e) {
+        e.log("path in a tile");
+      }
+    }
+    if (paths.isEmpty()) return layers;
+    var points = new TrailOnPath.PathPoints(paths, NamiarProfile::tileKey);
+    var out = new ArrayList<VectorTile.Feature>(w.size());
+    boolean changed = false;
+    for (var f : w) {
+      if (f.geometry().geomType() != GeometryType.LINE || !TrailOnPath.INSTANCE.isCentredTrail(f.tags())) { out.add(f); continue; }
+      try {
+        var parts = lineParts(f);
+        boolean restored = false;
+        LineString[] lines = new LineString[parts.size()];
+        for (int i = 0; i < parts.size(); i++) {
+          double[] xy = points.restore(parts.get(i));
+          if (xy != null) restored = true; else xy = parts.get(i);
+          Coordinate[] c = new Coordinate[xy.length / 2];
+          for (int j = 0; j < c.length; j++) c[j] = new Coordinate(xy[2 * j], xy[2 * j + 1]);
+          lines[i] = GF.createLineString(c);
+        }
+        if (!restored) { out.add(f); continue; }
+        Geometry g = lines.length == 1 ? lines[0] : GF.createMultiLineString(lines);
+        out.add(f.copyWithNewGeometry(VectorTile.encodeGeometry(g, f.geometry().scale())));
+        changed = true;
+      } catch (GeometryException e) {
+        e.log("trail in a tile");
+        out.add(f);
+      }
+    }
+    if (!changed) return layers;
+    var result = new HashMap<>(layers);
+    result.put("w", out);
+    return result;
   }
 
   // --- Label rules (map-reader's LabelRules, as LabelOnceMapFile applies them on the old map) ---
@@ -496,6 +585,11 @@ public final class NamiarProfile implements Profile {
    */
   @Override
   public Map<String, List<VectorTile.Feature>> postProcessTileFeatures(TileCoord tile, Map<String, List<VectorTile.Feature>> layers) {
+    if (appZoom(tile.z()) >= TrailOnPath.FROM_ZOOM) layers = trailsOnPaths(layers);
+    return massifs(tile, layers);
+  }
+
+  private Map<String, List<VectorTile.Feature>> massifs(TileCoord tile, Map<String, List<VectorTile.Feature>> layers) {
     int app = appZoom(tile.z());
     if (dem == null || app < RockRelief.MASSIF_FROM_ZOOM || rocks.isEmpty()) return layers;
     Envelope env = tile.getEnvelope();
