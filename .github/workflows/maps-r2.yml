@@ -1,0 +1,45 @@
+name: Publish maps to DEV R2
+
+on:
+  # Bootstrap on merge of this workflow. The repository flag is mandatory for every trigger.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/maps-r2.yml']
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      MAPS_R2_ACCESS_KEY_ID:
+        required: true
+      MAPS_R2_SECRET_ACCESS_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maps-r2-dev
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'WSDL-Studio/namiar-maps' && github.ref == 'refs/heads/main' && vars.MAPS_R2_DEV == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install publisher dependencies
+        run: python -m pip install pmtiles==3.8.2 boto3==1.45.1
+      - name: Test release validation and failure isolation without credentials
+        run: python tools/test_maps_r2.py
+      - name: Verify the complete release and publish its index last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.MAPS_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.MAPS_R2_SECRET_ACCESS_KEY }}
+        run: python tools/maps_r2.py
