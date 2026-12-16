@@ -170,3 +170,15 @@ jobs:
           print(sorted(catalogue["regions"]))
           PY
           gh release upload "$REL" vector-tiles.json --repo "$R" --clobber
+
+  mirror_maps:
+    needs: [build, catalogue]
+    if: >-
+      success() && github.ref == 'refs/heads/main' && inputs.app_ref == 'main' &&
+      inputs.release == 'vector-tiles' && vars.MAPS_R2_DEV == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/maps-r2.yml
+    secrets:
+      MAPS_R2_ACCESS_KEY_ID: ${{ secrets.MAPS_R2_ACCESS_KEY_ID }}
+      MAPS_R2_SECRET_ACCESS_KEY: ${{ secrets.MAPS_R2_SECRET_ACCESS_KEY }}
