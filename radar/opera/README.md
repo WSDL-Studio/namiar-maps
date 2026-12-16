@@ -2,6 +2,12 @@
 
 To narzędzie lokalne dla programistów. Tworzy próbki dla mapy PL/CZ/SK. Nie korzysta z kluczy ani sieci. Nie podmienia IMGW, nie aktualizuje R2 i nie zmienia formatu v1. Konwersja do regionalnego PNG pomija resztę Europy i większość metadanych. Wartości są kwantowane, więc to format wizualizacji, nie bezstratne archiwum.
 
+## Gotowa paczka dla Claude Code
+
+[Pobierz Namiar-OPERA-DEV.zip](fixtures/Namiar-OPERA-DEV.zip?raw=true) lub po pobraniu repozytorium otwórz plik `radar/opera/fixtures/Namiar-OPERA-DEV.zip`. Rozpakuj go w osobnym katalogu i zacznij od `Claude-Code.md`. Plik `KONTRAKT.md` opisuje dekodowanie. W paczce są też `manifest.json`, sześć klatek PNG i `pixel-checks.json` z 18 przypadkami kontrolnymi. To historyczne kompozyty EUMETNET OPERA z 16.12.2026 do testów offline. Źródło i warunki użycia podano poniżej.
+
+SHA-256 pliku ZIP `9b6dc9cd88a8e2f976100e6424161780a08414c546f3e80ed892a91cc9ca1949`.
+
 ## Uruchomienie
 
 Z katalogu głównego namiar-maps w środowisku Python 3.12 wykonaj
