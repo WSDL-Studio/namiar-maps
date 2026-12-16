@@ -28,6 +28,7 @@ import sys
 import time
 
 import numpy as np
+import osmium
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
@@ -63,6 +64,9 @@ def cells_of(area):
 
 
 def max_osm_id(path):
+    """Largest id in the file, 0 for a file without objects (a cell of sea: osmium fileinfo -e fails on it)."""
+    if not any(True for _ in osmium.FileProcessor(path)):
+        return 0
     info = json.loads(subprocess.run(['osmium', 'fileinfo', '-e', '-j', path], check=True, capture_output=True,
                                      text=True).stdout)
     ids = info['data']['maxid']
@@ -111,7 +115,7 @@ def run_cell(job):
     top = max_osm_id(path)
     if top >= base + (index + 1) * ID_BLOCK:
         raise SystemExit(f'cell {lat}/{lon}: ids up to {top} overflow the block of {ID_BLOCK}')
-    return lat, lon, time.time() - started, os.path.getsize(path)
+    return lat, lon, time.time() - started, os.path.getsize(path) if top else 0
 
 
 def main():
@@ -147,11 +151,17 @@ def main():
     jobs = [(tools, i, la, lo, base, have, os.path.join(a.work, f'c{la:+03d}{lo:+04d}.osm.pbf'))
             for i, (la, lo) in enumerate(cells) if have[(la, lo)]]
     started = time.time()
+    empty = set()
     with multiprocessing.get_context('fork').Pool(a.jobs) as pool:
         for la, lo, secs, size in pool.imap_unordered(run_cell, jobs):
-            print(f'cell {la}/{lo}: {secs:.0f} s, {size / 1048576:.1f} MB', flush=True)
-    files = [j[-1] for j in jobs]
-    subprocess.run(['osmium', 'merge', *files, '-o', a.out, '--overwrite'], check=True)
+            if not size:
+                empty.add((la, lo))
+            print(f'cell {la}/{lo}: {secs:.0f} s, ' + (f'{size / 1048576:.1f} MB' if size else 'no lines'), flush=True)
+    files = [j[-1] for j in jobs if (j[2], j[3]) not in empty]
+    if files:
+        subprocess.run(['osmium', 'merge', *files, '-o', a.out, '--overwrite'], check=True)
+    else:  # only sea in the area
+        osmium.SimpleWriter(a.out, overwrite=True).close()
     print(f'contours: {len(files)} cells, {time.time() - started:.0f} s, '
           f'{os.path.getsize(a.out) / 1048576:.0f} MB', flush=True)
 
