@@ -1,0 +1,126 @@
+{
+  "styk-beskid-sadecki-niski-pieniny-gorce": [
+    "zone",
+    []
+  ],
+  "styk-beskidy-zachodnie-pieniny-gorce": [
+    "zone",
+    []
+  ],
+  "styk-beskidy-zachodnie-pieniny-gorce-tatry": [
+    "zone",
+    []
+  ],
+  "styk-beskidy-zachodnie-tatry": [
+    "zone",
+    []
+  ],
+  "styk-fatry-nizne-tatry": [
+    "zone",
+    []
+  ],
+  "styk-pieniny-gorce-tatry": [
+    "zone",
+    []
+  ],
+  "tatry": [
+    "range",
+    [
+      "styk-beskidy-zachodnie-pieniny-gorce-tatry",
+      "styk-beskidy-zachodnie-tatry",
+      "styk-pieniny-gorce-tatry"
+    ]
+  ],
+  "beskidy-zachodnie": [
+    "range",
+    [
+      "styk-beskidy-zachodnie-pieniny-gorce",
+      "styk-beskidy-zachodnie-pieniny-gorce-tatry",
+      "styk-beskidy-zachodnie-tatry"
+    ]
+  ],
+  "pieniny-gorce": [
+    "range",
+    [
+      "styk-beskid-sadecki-niski-pieniny-gorce",
+      "styk-beskidy-zachodnie-pieniny-gorce",
+      "styk-beskidy-zachodnie-pieniny-gorce-tatry",
+      "styk-pieniny-gorce-tatry"
+    ]
+  ],
+  "beskid-sadecki-niski": [
+    "range",
+    [
+      "styk-beskid-sadecki-niski-pieniny-gorce"
+    ]
+  ],
+  "bieszczady": [
+    "range",
+    []
+  ],
+  "karkonosze": [
+    "range",
+    []
+  ],
+  "sudety": [
+    "range",
+    [
+      "karkonosze"
+    ]
+  ],
+  "fatry": [
+    "range",
+    [
+      "styk-fatry-nizne-tatry"
+    ]
+  ],
+  "nizne-tatry": [
+    "range",
+    [
+      "styk-fatry-nizne-tatry"
+    ]
+  ],
+  "polska-poludnie": [
+    "country",
+    [
+      "tatry",
+      "beskidy-zachodnie",
+      "pieniny-gorce",
+      "beskid-sadecki-niski",
+      "bieszczady",
+      "karkonosze",
+      "sudety",
+      "fatry",
+      "nizne-tatry"
+    ]
+  ],
+  "polska-srodek": [
+    "country",
+    []
+  ],
+  "polska-polnoc": [
+    "country",
+    []
+  ],
+  "czechy": [
+    "country",
+    [
+      "beskidy-zachodnie",
+      "karkonosze",
+      "sudety",
+      "fatry"
+    ]
+  ],
+  "slowacja": [
+    "country",
+    [
+      "tatry",
+      "beskidy-zachodnie",
+      "pieniny-gorce",
+      "beskid-sadecki-niski",
+      "bieszczady",
+      "fatry",
+      "nizne-tatry"
+    ]
+  ]
+}
