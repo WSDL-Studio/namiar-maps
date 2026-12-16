@@ -8,8 +8,10 @@ name: Planetiler trial
 # publishes small windows around borders and range edges to the release "vector-tiles-test", which the app never
 # reads, for side-by-side images with today's tiles. Nothing here touches the published maps.
 #
-# The app's theme (which tags the style draws, which ways are areas) comes from the private app repository: secret
-# NAMIAR_APP_READ, as in vector-tiles.yml. Logs of this workflow are public; it prints tool output only.
+# The app's theme (which tags the style draws, which ways are areas) and its map-reader module (rock relief: cliffs,
+# crags, boulders, massifs on bare rock) come from the private app repository: secret NAMIAR_APP_READ, as in
+# vector-tiles.yml. Massifs need terrain heights: the DEM of every mountain range in the map catalogue. Logs of this
+# workflow are public; it prints tool output only.
 on:
   workflow_dispatch:
     inputs:
@@ -22,7 +24,7 @@ on:
         required: true
         default: "14"
       app_ref:
-        description: "Branch or tag of WSDL-Studio/namiar to take the theme from"
+        description: "Branch or tag of WSDL-Studio/namiar to take the theme and the rock relief code from"
         required: true
         default: "main"
 
@@ -92,7 +94,13 @@ jobs:
           token: ${{ secrets.NAMIAR_APP_READ }}
           persist-credentials: false
           path: app-repo
-          sparse-checkout: app/src/main/assets/mudnav-theme
+          # The theme, and the modules map-reader needs to build (with MUDNAV_CORE_ONLY Gradle leaves the app out).
+          sparse-checkout: |
+            app/src/main/assets/mudnav-theme
+            core
+            map-reader
+            tools-data
+            gradle
       - name: Disk space
         run: |
           # Tools of the hosted image this job never uses: about 30 GB more room for the OSM data and Planetiler's files.
@@ -106,6 +114,23 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Caches of a public repository are readable by forks' pull requests: the private build is not cached.
+          cache-disabled: true
+      - name: Rock relief code (map-reader jars)
+        working-directory: app-repo
+        run: MUDNAV_CORE_ONLY=1 ./gradlew -q :map-reader:toolJars && ls map-reader/build/tool-jars
+      - name: Terrain heights of the mountain ranges
+        run: |
+          # Each range in the map catalogue carries its DEM (.hgt tiles in a zip); overlapping ranges share files.
+          mkdir -p dem dem-zip
+          curl -sSfL --retry 3 -o maps.json https://github.com/WSDL-Studio/namiar-maps/releases/download/latest/maps.json
+          for f in $(python3 -I -c 'import json; d = json.load(open("maps.json")); print(" ".join(sorted({r["demFile"] for r in d["regions"] if r.get("demFile")})))'); do
+            curl -sSfL --retry 3 -o "dem-zip/$f" "https://github.com/WSDL-Studio/namiar-maps/releases/download/latest/$f"
+            unzip -o -q -j "dem-zip/$f" '*.hgt' -d dem
+          done
+          rm -rf dem-zip; ls dem | wc -l; du -sh dem
       - uses: actions/download-artifact@v4
         with:
           pattern: osm-*
@@ -159,13 +184,16 @@ jobs:
         run: |
           curl -sSfL --retry 3 -o planetiler.jar "$PLANETILER"
           mkdir -p cls stats
-          javac -proc:none -d cls -cp planetiler.jar planetiler/NamiarProfile.java
+          JARS="app-repo/map-reader/build/tool-jars/*"
+          javac -proc:none -d cls -cp "planetiler.jar:$JARS" planetiler/NamiarProfile.java
+          # A range ends at tile level 15 with the objects of app zoom 17 (as buduj.sh DEEP=1); other depths: level + 1.
+          if [ "$MAXZOOM" = 15 ]; then DEEPEST=17; else DEEPEST=$((MAXZOOM + 1)); fi
           echo "runner: $(nproc) CPU, $(free -g | awk '/Mem:/ {print $2}') GB RAM, $(df -h . | awk 'NR==2 {print $4}') free" > stats/runner.txt
           # Peak disk use of Planetiler's temporary files, sampled every 30 s.
           ( peak=0; while sleep 30; do d=$(du -sm pt-tmp 2>/dev/null | cut -f1); d=${d:-0}
               if [ "$d" -gt "$peak" ]; then peak=$d; echo "temporary files peak: $peak MB" > stats/disk-peak.txt; fi; done ) &
-          /usr/bin/time -v -o stats/planetiler-time.txt java -Xmx10g -cp planetiler.jar:cls namiar.tiles.NamiarProfile \
-            --osm=slim.osm.pbf --tag_mapping=tag-mapping.xml \
+          /usr/bin/time -v -o stats/planetiler-time.txt java -Xmx10g -cp "planetiler.jar:cls:$JARS" namiar.tiles.NamiarProfile \
+            --osm=slim.osm.pbf --tag_mapping=tag-mapping.xml --dem=dem --deepest_app_zoom="$DEEPEST" \
             --theme=app-repo/app/src/main/assets/mudnav-theme/mudnav.xml \
             --out=trial.mbtiles --minzoom=8 --maxzoom="$MAXZOOM" --tmpdir=pt-tmp 2>&1 | grep -v "^\s*$" | tail -80
           ls -la trial.mbtiles
