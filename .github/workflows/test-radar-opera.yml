@@ -1,0 +1,27 @@
+name: Test offline OPERA frame conversion
+on:
+  pull_request:
+    paths:
+      - "radar/opera/**"
+      - "tools/radar.py"
+      - ".github/workflows/test-radar-opera.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  opera-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify the offline converter with synthetic HDF5 inputs
+        working-directory: radar/opera
+        run: |
+          python -m pip install --only-binary=:all: -r requirements.txt
+          python -m unittest -v test_convert
