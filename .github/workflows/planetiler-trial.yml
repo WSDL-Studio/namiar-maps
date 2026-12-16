@@ -180,6 +180,10 @@ jobs:
           python3 tools/water_labels.py water-src.osm.pbf water.osm.pbf
           osmium tags-filter in.osm.pbf r/boundary=national_park,protected_area r/leisure=nature_reserve -o prot-src.osm.pbf
           python3 tools/protected.py prot-src.osm.pbf prot.osm.pbf
+          # Rings opened for the Mapsforge writer end on a node with a huge id, which Planetiler cannot look up: close
+          # them again on their first node, or the whole boundary is left out (planetiler/close_rings.py).
+          python3 -I planetiler/close_rings.py prot.osm.pbf prot-closed.osm.pbf
+          mv prot-closed.osm.pbf prot.osm.pbf
           osmium tags-filter in.osm.pbf w/building -o bsrc.osm.pbf
           MUDNAV_BUILDING_SIMPLIFY_M=0.7 python3 tools/buildings.py bsrc.osm.pbf bways.osm.pbf
           osmium getid -r -I bways.osm.pbf bsrc.osm.pbf -o bfull.osm.pbf
