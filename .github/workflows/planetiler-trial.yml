@@ -12,7 +12,9 @@ name: Planetiler trial
 # crags, boulders, massifs on bare rock) come from the private app repository: secret NAMIAR_APP_READ, as in
 # vector-tiles.yml. Massifs need terrain heights: the DEM of every mountain range in the map catalogue. Contour lines come
 # from the terrain model too (SRTM 1", tools/contours.py run per 1° cell by planetiler/contours_cells.py) over the area of
-# the extracts (their Geofabrik polygons). Logs of this workflow are public; it prints tool output only.
+# the extracts (their Geofabrik polygons). Which name the map shows where two collide (ranked cities, names next to the
+# app's markers) follows map-reader's label rules with the app's ranked cities (assets/cities.tsv) and its object
+# database (pois.tsv.gz of the app's release poi-data). Logs of this workflow are public; it prints tool output only.
 on:
   workflow_dispatch:
     inputs:
@@ -126,6 +128,13 @@ jobs:
       - name: Rock relief code (map-reader jars)
         working-directory: app-repo
         run: MUDNAV_CORE_ONLY=1 ./gradlew -q :map-reader:toolJars && ls map-reader/build/tool-jars
+      - name: The app's markers (label rules)
+        env:
+          GH_TOKEN: ${{ secrets.NAMIAR_APP_READ }}
+        run: |
+          # Map names next to a marker of the app give way to the marker's label, as on the old map.
+          gh release download poi-data --repo WSDL-Studio/namiar --pattern pois.tsv.gz --clobber
+          ls -la pois.tsv.gz app-repo/app/src/main/assets/cities.tsv
       - name: Terrain heights of the mountain ranges
         run: |
           # Each range in the map catalogue carries its DEM (.hgt tiles in a zip); overlapping ranges share files.
@@ -221,6 +230,7 @@ jobs:
           /usr/bin/time -v -o stats/planetiler-time.txt java -Xmx10g -cp "planetiler.jar:cls:$JARS" namiar.tiles.NamiarProfile \
             --osm=slim.osm.pbf --tag_mapping=tag-mapping.xml --dem=dem --deepest_app_zoom="$DEEPEST" \
             --theme=app-repo/app/src/main/assets/mudnav-theme/mudnav.xml \
+            --pois=pois.tsv.gz --cities=app-repo/app/src/main/assets/cities.tsv \
             --out=trial.mbtiles --minzoom=8 --maxzoom="$MAXZOOM" --tmpdir=pt-tmp 2>&1 | grep -v "^\s*$" | tail -80
           ls -la trial.mbtiles
           echo "trial.mbtiles: $(( $(stat -c %s trial.mbtiles) / 1048576 )) MB" > stats/size.txt

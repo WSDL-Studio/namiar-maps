@@ -10,6 +10,8 @@ import com.onthegomap.planetiler.geo.GeoUtils;
 import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.geo.TileCoord;
 import com.onthegomap.planetiler.reader.SourceFeature;
+import com.onthegomap.planetiler.reader.osm.OsmElement;
+import com.onthegomap.planetiler.util.ZoomFunction;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -21,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.DoubleUnaryOperator;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.locationtech.jts.geom.Coordinate;
@@ -37,6 +40,9 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 import pl.mudnav.core.avalanche.HgtDem;
 import pl.mudnav.core.avalanche.HgtDemJvmKt;
+import pl.mudnav.core.country.CityCatalog;
+import pl.mudnav.core.poi.PoiIndex;
+import pl.mudnav.map.LabelRules;
 import pl.mudnav.map.RockRelief;
 
 /**
@@ -50,7 +56,11 @@ import pl.mudnav.map.RockRelief;
  * <p>Rock relief comes from the app's map-reader module (the same code that draws it on the old map): cliffs, crags and
  * boulders as lit facets (mn_rock) per tile zoom, and with --dem the massifs on bare rock (mn_massif, mn_steep) per
  * output tile. Run with map-reader's tool jars on the classpath (./gradlew :map-reader:toolJars in the app repository).
- * Not ported yet: trail bands, label thinning, mn_sight, mn_city.
+ *
+ * <p>Which name the map shows where two would collide comes from map-reader's LabelRules, as on the old map: ranked
+ * cities (mn_city, --cities), place names and map names next to the app's markers, sights above a marker (mn_sight,
+ * --pois with the app's object database) and ridges named like a peak on them. Not ported yet: trail bands and
+ * protected-area labels shown once.
  */
 public final class NamiarProfile implements Profile {
 
@@ -82,15 +92,25 @@ public final class NamiarProfile implements Profile {
   private final List<Rock> rocks = Collections.synchronizedList(new ArrayList<>());
   private volatile STRtree rockIndex;
 
+  /** The app's markers (object database); null = the label rules that need them are off. */
+  private final PoiIndex markers;
+  /** Ranked cities; null = all cities are equal. */
+  private final CityCatalog cities;
+  /** Named peaks by name (lat/lon), read in the first pass over the data, before any ridge is processed. */
+  private final Map<String, List<double[]>> peaks = new ConcurrentHashMap<>();
+
   /** Named points the app reads to name a tapped place (kafle.py DATA_POINTS). */
   private static final Map<String, Set<String>> DATA_POINTS = Map.of(
     "mn_poi", Set.of("waterfall", "monument", "tower", "source"),
     "natural", Set.of("rock", "stone", "cave_entrance"),
     "tourism", Set.of("attraction", "museum"));
 
-  NamiarProfile(Path tagMapping, Path theme, int maxZoom, int deepestAppZoom, Path demDir) throws Exception {
+  NamiarProfile(Path tagMapping, Path theme, int maxZoom, int deepestAppZoom, Path demDir, Path pois, Path cityList)
+    throws Exception {
     this.maxZoom = maxZoom;
     this.deepestAppZoom = deepestAppZoom;
+    markers = pois == null ? null : LabelRules.INSTANCE.readMarkers(pois.toFile());
+    cities = cityList == null ? null : LabelRules.INSTANCE.readCities(cityList.toFile());
     if (demDir == null) {
       dem = null;
     } else {
@@ -183,29 +203,192 @@ public final class NamiarProfile implements Profile {
     }
     var tags = sf.tags();
     if (sf.isPoint()) {
-      Map<String, Object> extra = null;
-      if (sf.hasTag("name")) {
-        for (var dp : DATA_POINTS.entrySet()) {
-          Object v = tags.get(dp.getKey());
-          if (v != null && dp.getValue().contains(v.toString())) { extra = Map.of(dp.getKey(), v, "name", tags.get("name")); break; }
-        }
+      int appear = zoomOf(poiZoom, tags);
+      if (appear < 0) return;
+      Point at;
+      try {
+        at = (Point) sf.latLonGeometry();
+      } catch (GeometryException e) {
+        e.log("point " + sf);
+        return;
       }
-      int z = zoomOf(poiZoom, tags);
-      if (z < 0 || (!match(used, tags) && extra == null)) return;
-      var a = attrs(tags);
-      if (extra != null) a.putAll(extra);
-      var p = features.point("n").setMinZoom(Math.max(0, z - 1)).setBufferPixels(16);
-      a.forEach(p::setAttr);
+      var labels = new PointLabels(tags, at.getY(), at.getX());
+      @SuppressWarnings("unchecked")
+      Map<String, Object>[] byTile = new Map[maxZoom + 1];
+      for (int t = 0; t <= maxZoom; t++) {
+        int app = appZoom(t);
+        if (app < appear) continue;
+        var shown = labels.tagsAt(app);
+        if (shown != null) byTile[t] = pointAttrs(shown);
+      }
+      emitPoints(features, byTile);
       return;
     }
-    int z = zoomOf(wayZoom, tags);
-    if (z < 0 || !match(used, tags)) return;
+    int appear = zoomOf(wayZoom, tags);
+    int first = firstTile(appear);
+    if (appear < 0 || first < 0 || !match(used, tags)) return;
     var a = attrs(tags);
     boolean isArea = match(area, tags) && sf.canBePolygon();
     var f = isArea ? features.polygon("w") : (sf.canBeLine() ? features.line("w") : null);
     if (f == null) return;
-    f.setMinZoom(Math.max(0, z - 1)).setBufferPixels(16).setMinPixelSize(isArea ? 1 : 0.5).setPixelTolerance(0.25);
+    f.setZoomRange(first, maxZoom).setBufferPixels(16).setMinPixelSize(isArea ? 1 : 0.5).setPixelTolerance(0.25);
+    Object name = a.get("name");
+    if (name != null) {
+      int lastNamed = lastNamedTile(sf, tags, name.toString());
+      if (lastNamed < first) a.remove("name");
+      else if (lastNamed < maxZoom) a.put("name", ZoomFunction.maxZoom(lastNamed, name));
+    }
     a.forEach(f::setAttr);
+  }
+
+  // --- Label rules (map-reader's LabelRules, as LabelOnceMapFile applies them on the old map) ---
+
+  @Override
+  public void preprocessOsmNode(OsmElement.Node node) {
+    var t = node.tags();
+    Object name = t.get("name");
+    if (name != null && "peak".equals(t.get("natural"))) {
+      peaks.computeIfAbsent(name.toString(), k -> Collections.synchronizedList(new ArrayList<>()))
+        .add(new double[] {node.lat(), node.lon()});
+    }
+  }
+
+  /** The first tile zoom that shows an object of app zoom [appear], or -1 when even the deepest one does not. */
+  private int firstTile(int appear) {
+    for (int t = 0; t <= maxZoom; t++) if (appZoom(t) >= appear) return t;
+    return -1;
+  }
+
+  /**
+   * The last tile zoom on which a way keeps its name: a ridge named like a peak on it never does, a building or a
+   * named rock with a marker of the same name next to it loses its name where the marker shows it.
+   */
+  private int lastNamedTile(SourceFeature sf, Map<String, Object> tags, String name) {
+    try {
+      if (tags.entrySet().stream().anyMatch(e -> LabelRules.INSTANCE.isRidge(e.getKey(), String.valueOf(e.getValue())))) {
+        var onIt = peaks.get(name);
+        if (onIt != null) {
+          double[] line = latLon(sf.latLonGeometry().getCoordinates());
+          synchronized (onIt) {
+            for (double[] p : onIt) if (LabelRules.INSTANCE.peakOnLine(p[0], p[1], line)) return -1;
+          }
+        }
+      }
+      if (markers != null && tags.entrySet().stream().anyMatch(e -> LabelRules.INSTANCE.areaDrawnByMarker(e.getKey(), String.valueOf(e.getValue())))) {
+        // The old map reads the way's first ring: the outline of a building, the line of an unclosed way.
+        Geometry first = sf.latLonGeometry().getGeometryN(0);
+        Coordinate[] ring = first instanceof Polygon poly ? poly.getExteriorRing().getCoordinates() : first.getCoordinates();
+        if (ring.length > 0) {
+          double lat = 0, lon = 0;
+          for (Coordinate c : ring) { lat += c.y; lon += c.x; }
+          Double from = LabelRules.INSTANCE.sameNameMarkerFrom(markers, lat / ring.length, lon / ring.length, name);
+          if (from != null) return lastTileBefore((int) Math.ceil(from));
+        }
+      }
+    } catch (GeometryException e) {
+      e.log("label rules of " + sf);
+    }
+    return maxZoom;
+  }
+
+  /** The last tile zoom whose app zoom is below [appZoom] (-1: none). */
+  private int lastTileBefore(int appZoom) {
+    int last = -1;
+    for (int t = 0; t <= maxZoom; t++) if (appZoom(t) < appZoom) last = t;
+    return last;
+  }
+
+  /** The label rules of one point: what it shows on each app zoom (lookups in the markers and cities done once). */
+  private final class PointLabels {
+    private final Map<String, Object> tags;
+    private final String name;
+    private final double lat;
+    private final double lon;
+    private final String cityRank;
+    private final boolean plainCity;
+    private final boolean locality;
+    private final boolean markerNear;
+    private final int nameGoesFrom;
+    private final String sightKey;
+
+    PointLabels(Map<String, Object> tags, double lat, double lon) {
+      this.tags = tags;
+      this.lat = lat;
+      this.lon = lon;
+      Object n = tags.get("name");
+      name = n == null ? null : n.toString();
+      boolean city = name != null && "city".equals(tags.get("place"));
+      cityRank = city && cities != null ? LabelRules.INSTANCE.cityRank(cities, name, lat, lon) : null;
+      plainCity = city && cities != null && cityRank == null;
+      locality = has(LabelRules.INSTANCE::isLocality);
+      String sight = null;
+      for (var e : tags.entrySet()) if (LabelRules.INSTANCE.isSight(e.getKey(), String.valueOf(e.getValue()))) { sight = e.getKey(); break; }
+      sightKey = name == null ? null : sight;
+      markerNear = markers != null && (locality || sightKey != null) && LabelRules.INSTANCE.markerLabelNear(markers, lat, lon);
+      Double from = markers != null && name != null && has(LabelRules.INSTANCE::drawnByMarker)
+        ? LabelRules.INSTANCE.sameNameMarkerFrom(markers, lat, lon, name) : null;
+      nameGoesFrom = from == null ? Integer.MAX_VALUE : (int) Math.ceil(from);
+    }
+
+    private boolean has(java.util.function.BiPredicate<String, String> rule) {
+      for (var e : tags.entrySet()) if (rule.test(e.getKey(), String.valueOf(e.getValue()))) return true;
+      return false;
+    }
+
+    /** The tags the point shows on app zoom [app], or null when it is left out there. */
+    Map<String, Object> tagsAt(int app) {
+      if (plainCity && LabelRules.INSTANCE.crowdedByRankedCity(cities, name, lat, lon, app)) return null;
+      if (locality && markerNear && app >= LabelRules.MARKER_LABELS_FROM_ZOOM) return null;
+      boolean dropName = app >= nameGoesFrom;
+      boolean sight = sightKey != null && !dropName && markerNear && app >= LabelRules.MARKER_LABELS_FROM_ZOOM;
+      if (cityRank == null && !dropName && !sight) return tags;
+      var out = new HashMap<>(tags);
+      if (cityRank != null) {
+        out.remove("place");
+        out.put(LabelRules.CITY_KEY, cityRank);
+      }
+      if (dropName) out.remove("name");
+      if (sight) out.put(LabelRules.SIGHT_KEY, out.remove(sightKey));
+      return out;
+    }
+  }
+
+  /** What a point carries into the tile with [tags], or null when the style draws nothing for it (kafle.py). */
+  private Map<String, Object> pointAttrs(Map<String, Object> tags) {
+    Map<String, Object> extra = null;
+    Object name = tags.get("name");
+    if (name != null) {
+      for (var dp : DATA_POINTS.entrySet()) {
+        Object v = tags.get(dp.getKey());
+        if (v != null && dp.getValue().contains(v.toString())) { extra = Map.of(dp.getKey(), v, "name", name); break; }
+      }
+    }
+    if (!match(used, tags) && extra == null) return null;
+    var a = attrs(tags);
+    if (extra != null) a.putAll(extra);
+    return a;
+  }
+
+  /** One point feature per run of tile zooms that show it; attributes that change within a run vary by zoom. */
+  private void emitPoints(FeatureCollector features, Map<String, Object>[] byTile) {
+    int t = 0;
+    while (t <= maxZoom) {
+      if (byTile[t] == null) { t++; continue; }
+      int from = t;
+      while (t + 1 <= maxZoom && byTile[t + 1] != null) t++;
+      int to = t;
+      var p = features.point("n").setZoomRange(from, to).setBufferPixels(16);
+      Set<String> keys = new HashSet<>();
+      for (int z = from; z <= to; z++) keys.addAll(byTile[z].keySet());
+      for (String key : keys) {
+        Object v = byTile[from].get(key);
+        boolean same = true;
+        for (int z = from + 1; z <= to && same; z++) same = java.util.Objects.equals(v, byTile[z].get(key));
+        if (same) p.setAttr(key, v);
+        else p.setAttr(key, (ZoomFunction<Object>) z -> z >= from && z <= to ? byTile[z].get(key) : null);
+      }
+      t++;
+    }
   }
 
   // --- Rock relief (map-reader's RockRelief; app zoom = tile zoom + 1) ---
@@ -408,10 +591,12 @@ public final class NamiarProfile implements Profile {
     Arguments a = Arguments.fromArgsOrConfigFile(args);
     var pt = Planetiler.create(a);
     String dem = a.getString("dem", "folder of .hgt terrain tiles for the massifs (empty: no massifs)", "");
+    String pois = a.getString("pois", "the app's object database pois.tsv.gz (empty: no marker label rules)", "");
+    String cities = a.getString("cities", "the app's ranked cities cities.tsv (empty: all cities equal)", "");
     var profile = new NamiarProfile(Path.of(a.getString("tag_mapping", "Mapsforge tag mapping", "tag-mapping.xml")),
       Path.of(a.getString("theme", "app theme mudnav.xml", "mudnav.xml")), pt.config().maxzoom(),
       a.getInteger("deepest_app_zoom", "app zoom drawn on the deepest tile level (mountain ranges: 17)", pt.config().maxzoom() + 1),
-      dem.isEmpty() ? null : Path.of(dem));
+      dem.isEmpty() ? null : Path.of(dem), pois.isEmpty() ? null : Path.of(pois), cities.isEmpty() ? null : Path.of(cities));
     pt.setProfile(profile);
     int i = 0;
     for (String src : a.getString("osm", "comma-separated OSM PBF files", "in.osm.pbf").split(",")) {
