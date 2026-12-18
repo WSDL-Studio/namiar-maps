@@ -65,8 +65,8 @@ def simplify_ring(pts, tol):
     return [pts[i] for i in simplify([(p[1], p[0]) for p in pts], tol)]
 
 def region_ids_of(country, ids):
-    """Które id regionów należą do pliku kraju: „PL-12” to jeden region, „PL” / „SK” / „CZ” – wszystkie z tym przedrostkiem."""
-    return [i for i in ids if i == country or ("-" not in country and i.startswith(country + "-"))]
+    """Które id regionów należą do pliku kraju: także podregiony, np. PL-12-01 i PL-12-02."""
+    return [i for i in ids if i == country or i.startswith(country + "-")]
 
 def regions(countries=("PL-12", "PL", "SK", "CZ"), tol=0.0005, previous=None, status=None, raw_out=None):
     """id → {"rings": [[[lat, lon], …], …], "bbox": [S, W, N, E]} z GeoJSON EAWS (tylko pierścienie zewnętrzne i otwory).
@@ -179,10 +179,27 @@ def entry(region, publisher, source, url, name, rids, reg, b, bbox=None, summary
             "bbox": bbox or union_bbox([reg.get(r, {}).get("bbox") for r in rids]), "treelineM": TREELINE.get(rids[0] if rids else "", 1500),
             **b, **({"summary": summary} if summary else {})}
 
+TATRY = {"CAAML_PLTAT01": "PL-12-01", "CAAML_PLTAT02": "PL-12-02"}
+
+
+def tatry_shapes(reg, ids):
+    # TOPR CAAML and EAWS use different IDs. Do not expand a single area to both Tatras.
+    areas = {TATRY.get(i, i) for i in ids}
+    both = set(TATRY.values())
+    if areas == {"PL-12"}:
+        areas = both
+    if not areas or not areas <= both:
+        return []
+    if areas <= reg.keys():
+        return sorted(areas)
+    return ["PL-12"] if areas == both and "PL-12" in reg else []
+
+
 def topr(reg):
     """TOPR: plik z katalogu, z którego strona robi PDF (dziś albo wczoraj); zapas – archiwum EAWS (PL-12).
     Gdy żaden z adresów nie odpowiedział, rzuca wyjątek (źródło liczy się jako nieudane w „sources")."""
-    today = dt.date.today()
+    from zoneinfo import ZoneInfo
+    today = dt.datetime.now(ZoneInfo("Europe/Warsaw")).date()
     errors = []
     for d in (today, today - dt.timedelta(days=1)):
         for url in (f"{TOPR_BASE}caaml_pl_{d.isoformat()}.json", EAWS_ARCHIVE.format(d=d.isoformat(), r="PL-12")):
@@ -191,25 +208,59 @@ def topr(reg):
             except Exception as ex:  # noqa: BLE001
                 log("TOPR", url, ex); errors.append(ex); continue
             if not docs: continue
-            b = bulletin(docs[0], TREELINE["PL-12"])
-            if b["levels"]:
+            rows = []
+            for doc in docs:
+                b = bulletin(doc, TREELINE["PL-12"])
+                ids = [r.get("regionId") or r.get("regionID") for r in doc.get("regions", [])]
+                areas = tatry_shapes(reg, ids)
+                if not areas or not b["levels"]:
+                    log("TOPR: pomijam nieznany obszar lub brak stopnia", ids)
+                    continue
+                rid = "PL-12" if len(areas) == 2 else areas[0]
+                name = NAMES.get(rid) or {"PL-12-01": "Tatry Wysokie", "PL-12-02": "Tatry Zachodnie"}[rid]
+                rows.append(entry(rid, "TOPR", "TOPR", "https://lawiny.topr.pl/", name, areas, reg, b))
+            if rows:
                 log("TOPR z", url)
-                return [entry("PL-12", "TOPR", "TOPR", "https://lawiny.topr.pl/", NAMES["PL-12"], ["PL-12"], reg, b)]
+                return rows
     if len(errors) == 4:
         raise RuntimeError(f"żaden adres TOPR nie odpowiedział: {errors[-1]!r}")
     return []
 
-def slovakia(reg):
+def slovak_entries(reg, doc, source):
     """HZS: każdy biuletyn dla swoich mikroregionów (SK-01 … SK-08)."""
     out = []
-    for b in bulletins_of(json.loads(http(SK_LATEST))):
+    for b in bulletins_of(doc):
         rids = sorted({r.get("regionID") or r.get("regionId") for r in b.get("regions", []) if str(r.get("regionID") or r.get("regionId") or "").startswith("SK-")})
         if not rids: continue
         names = [r.get("name") for r in b.get("regions", []) if r.get("name")]
         data = bulletin(b, 1500)
         if data["levels"]:
-            out.append(entry("+".join(rids), "HZS", "HZS (laviny.sk)", "https://www.laviny.sk/", ", ".join(names) or "Słowacja", rids, reg, data))
+            out.append(entry("+".join(rids), "HZS", source, "https://www.laviny.sk/", ", ".join(names) or "Słowacja", rids, reg, data))
     return out
+
+def slovakia(reg, now=None):
+    """HZS may replace today's bulletin before midnight. Recover today's coverage via EAWS."""
+    from zoneinfo import ZoneInfo
+    now = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        rows = slovak_entries(reg, json.loads(http(SK_LATEST)), "HZS (laviny.sk)")
+    except Exception as ex:
+        log("HZS latest:", ex)
+        rows = []
+    active, future, _ = select_bulletins(rows, [], now, reg)
+    covered = {area for row in active for area in row["regions"]}
+    if not covered or any(area not in covered for row in future for area in row["regions"]):
+        day = now.astimezone(ZoneInfo("Europe/Bratislava")).date()
+        url = EAWS_ARCHIVE.format(d=day.isoformat(), r="SK")
+        try:
+            extra = slovak_entries(reg, json.loads(http(url)), "HZS (EAWS)")
+            current, _, _ = select_bulletins(extra, [], now, reg)
+            rows.extend(current)
+        except Exception as ex:
+            if not rows:
+                raise RuntimeError(f"HZS i EAWS niedostępne: {ex!r}") from ex
+            log("HZS EAWS:", ex)
+    return rows
 
 def czechia(reg, today=None):
     """HS ČR (Krkonoše CZ-04, Jeseníky CZ-06) z archiwum EAWS (CAAML; dziś, a gdy jeszcze nie ma – wczoraj).
@@ -238,13 +289,11 @@ def czechia(reg, today=None):
 def gopr(reg):
     """GOPR: pełne komunikaty (PL-01…03) ze stopniem; rejony opisowe – tylko informacja o komunikacie, bez treści."""
     out = []
-    seen = set()
     for b in bulletins_of(json.loads(http(GOPR_API))):
         if str(b.get("lang", "")).lower() != "pl": continue
         for r in b.get("regions", []):
             code = r.get("regionId") or r.get("regionID")
-            if code not in GOPR_REGIONS or code in seen: continue
-            seen.add(code)
+            if code not in GOPR_REGIONS: continue
             eaws, name, box = GOPR_REGIONS[code]
             data = bulletin(b, TREELINE.get(eaws or "", 1200))
             url = f"https://lawiny.gopr.pl/site/{code}"
@@ -267,7 +316,69 @@ def from_manual(m, rid, reg):
          "problems": [{"type": p["type"], "name": PROBLEMS.get(p["type"], p["type"]), "minM": elev(p.get("minM"), t),
                        "maxM": elev(p.get("maxM"), t), "aspects": norm_aspects(p.get("aspects"))} for p in m.get("problems", [])]}
     pub = "TOPR" if rid == "PL-12" else "GOPR" if rid.startswith("PL-") else "HZS" if rid.startswith("SK-") else "HSCR"
-    return [entry(rid, pub, pub, m.get("url", "https://lawiny.topr.pl/"), NAMES.get(rid, rid), [rid], reg, b)]
+    areas = (tatry_shapes(reg, [rid]) or [rid]) if rid == "PL-12" else [rid]
+    return [entry(rid, pub, pub, m.get("url", "https://lawiny.topr.pl/"), NAMES.get(rid, rid), areas, reg, b)]
+
+def select_bulletins(found, previous, now, reg=None):
+    """Keep [start, end) in avalanche. Old app versions check only validUntil."""
+    def stamp(value):
+        if not isinstance(value, str): raise ValueError
+        parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None: raise ValueError
+        return parsed
+
+    active, upcoming = {}, {}
+    rejected = 0
+    for row in [*found, *previous]:
+        if (not isinstance(row, dict) or not isinstance(row.get("region"), str) or not row["region"]
+                or not isinstance(row.get("publisher"), str) or not isinstance(row.get("regions"), list)
+                or not all(isinstance(x, str) and x for x in row["regions"])):
+            rejected += 1
+            continue
+        try:
+            end = stamp(row.get("validUntil"))
+            start = stamp(row.get("validFrom") or row.get("publishedAt"))
+            issued = stamp(row["publishedAt"]) if row.get("publishedAt") else start
+            if end <= now or start >= end:
+                rejected += 1
+                continue
+        except ValueError:
+            rejected += 1
+            continue
+        if row["publisher"] == "TOPR" and reg:
+            areas = tatry_shapes(reg, row["regions"])
+            if not areas:
+                rejected += 1
+                continue
+            row = dict(row, regions=areas, bbox=union_bbox([reg[i]["bbox"] for i in areas]))
+        # The same HZS area may have different groups of micro-regions on successive days.
+        slots = active if start <= now else upcoming
+        for area in row["regions"] or [row["region"]]:
+            key = (row.get("publisher"), area)
+            existing = slots.get(key)
+            if (not existing or (slots is upcoming and start < existing[0]) or
+                    ((slots is active or start == existing[0]) and issued > existing[1])):
+                slots[key] = (start, issued, row)
+
+    def group(slots):
+        groups = {}
+        for (_, area), (_, _, row) in slots.items():
+            groups.setdefault(id(row), (row, []))[1].append(area)
+        result = []
+        for row, areas in groups.values():
+            if row["regions"] and set(areas) != set(row["regions"]):
+                # Never retain coverage of an area already replaced by a newer bulletin.
+                boxes = [(reg or {}).get(area, {}).get("bbox") for area in areas]
+                if not all(boxes):
+                    log("Brak granic dla części komunikatu:", areas)
+                    continue
+                row = dict(row, regions=sorted(areas), region="+".join(sorted(areas)),
+                           name=", ".join(sorted(areas)), bbox=union_bbox(boxes))
+            result.append(row)
+        return result
+
+    return group(active), group(upcoming), rejected
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -276,7 +387,7 @@ def main():
     ap.add_argument("--czechia", action="store_true")
     ap.add_argument("--manual"); ap.add_argument("--region", default="PL-12")
     ap.add_argument("--regions", help="zapisz granice regionów (avalanche-regions.json)")
-    ap.add_argument("--keep", help="poprzedni conditions.json: zostają jego wciąż ważne komunikaty regionów, których teraz nie ma")
+    ap.add_argument("--keep", help="poprzedni conditions.json: zachowaj ważne komunikaty i zapowiedzi")
     ap.add_argument("--keep-regions", help="poprzedni avalanche-regions.json: zapas dla krajów, których granic nie udało się pobrać")
     a = ap.parse_args()
     status = {}
@@ -322,21 +433,22 @@ def main():
             log(fn.__name__, "błąd:", repr(ex))
             status[fn.__name__] = f"error: {ex!r}"[:200]
             failed += 1
-    # "sources": stan każdego źródła w tym przebiegu (aplikacja nie zna tego pola i je pomija; wersja formatu bez zmian).
-    out = {"version": 1, "generatedAt": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(), "avalanche": found,
-           "sources": status}
+    previous = []
     if a.keep:
         try:
-            old = json.loads(http(a.keep) if a.keep.startswith("http") else open(a.keep, "rb").read())
-            now = dt.datetime.now(dt.timezone.utc)
-            have = {e["region"] for e in found}
-            for e in old.get("avalanche", []):
-                until = e.get("validUntil")
-                if e.get("region") in have or not until or "regions" not in e: continue
-                if dt.datetime.fromisoformat(until.replace("Z", "+00:00")) >= now:
-                    out["avalanche"].append(e)
+            if a.keep.startswith("http"):
+                old = json.loads(http(a.keep))
+            else:
+                with open(a.keep, "rb") as f:
+                    old = json.load(f)
+            previous = old.get("avalanche", []) + old.get("upcomingAvalanche", [])
         except Exception as ex:  # noqa: BLE001
             log("poprzedni plik:", ex)
+    now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    current, future, rejected = select_bulletins(found, previous, now, reg)
+    log("ważne:", len(current), "zapowiedzi:", len(future), "odrzucone lub wygasłe:", rejected)
+    out = {"version": 1, "generatedAt": now.isoformat(), "avalanche": current,
+           "upcomingAvalanche": future, "sources": status}
     json.dump(out, open(a.out, "w"), ensure_ascii=False, indent=1)
     print(json.dumps(out, ensure_ascii=False, indent=1)[:6000])
     if attempted and failed == attempted and not a.manual:
