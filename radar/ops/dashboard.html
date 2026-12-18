@@ -1,0 +1,74 @@
+<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Namiar · Operacje</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5eb;color:#232b1d;font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:#242d1f;color:#fffdf0;border-bottom:4px solid #ff941e}main,header>div{max-width:1120px;padding:24px;margin:auto}
+header>div,.line{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+b{font-weight:750}h1{font-size:22px;letter-spacing:1px;margin:0}h2{font-size:19px;margin:24px 0 10px}h3{margin:0;font-size:16px}
+small,p{font-size:13px;margin:6px 0;color:#606853}header small{color:#e2e8d0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+article{border-radius:18px;background:#fffef9;border:1px solid #dddfcf;padding:18px;min-width:0}
+strong{font-size:30px;display:block;margin:10px 0 0;letter-spacing:-.7px}em{font-style:normal;font-size:12px;font-weight:700;color:#48523e;background:#eceee6;padding:4px 9px;border-radius:20px}
+.ok{color:#17643e;background:#def1dd}.bad{background:#ffe5d9;color:#9e3717}.warn{background:#ffedc8;color:#8f4e00}
+.track{display:flex;height:24px;gap:2px;margin:18px 0 6px}.track i{flex:1;background:#e6e7dc;border-radius:3px}.track .fresh{background:#478359}.track .stale{background:#f69726}.track .error{background:#b0412c}.track .missing{background:#969c90}
+.row{display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:center;border-top:1px solid #eeeede;padding:9px 0}.row:first-of-type{margin-top:12px}
+a{color:inherit;text-underline-offset:3px;overflow-wrap:anywhere}a:hover{color:#ac5205}
+#banner{padding:10px 14px;border-radius:12px;margin-bottom:12px}summary{cursor:pointer}details{margin-top:12px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}main,header>div{padding:14px}.row{grid-template-columns:1fr auto;gap:4px}.row small{grid-row:2}.row em{grid-area:1/2/3/3}strong{font-size:26px}}
+</style>
+<header><div><h1><span style="color:#ff941e">▲</span> NAMIAR <small> &nbsp; / &nbsp; OPERACJE · DEV</small></h1><small id="date"></small></div></header>
+<main><div id="banner"></div><div class="line"><h3>Świeżość radaru · 48 godzin</h3><span id="counter"></span></div>
+<p id="period"></p><section class="grid" id="radar"></section>
+<p>Ostatnie 60 minut od lewej &nbsp; 🟢 do 10 min &nbsp; 🟠 starsze &nbsp; 🔴 błąd &nbsp; ⚪ brak pomiaru. Procent obejmuje zebrane próbki wraz z błędami.</p>
+<p>IMGW pokazuje natężenie opadu w Polsce. OPERA pokazuje odbiciowość radarową. Dostępność jednego produktu nie gwarantuje pokrycia trasy. Dane nie wskazują wyładowań.</p>
+<h2>Usługi i mapy</h2><section class="grid" id="services"></section>
+<h2>Komunikaty lawinowe</h2><p id="avtime"></p><section class="grid" id="av"></section>
+<h2>GitHub Actions</h2><p>Ostatni przebieg każdego workflow ze wszystkich gałęzi. Kliknij nazwę, żeby przejść do logów.</p><div id="ci"></div>
+<p>Prywatny raport lokalny · dane o usługach co 5 min · pełna lista workflow co 2 godziny · czas polski</p></main>
+<script>
+const data=/*PAYLOAD*/;
+const $=id=>document.getElementById(id), srv=data.services, now=Date.now()/1000
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const dt=t=>t?new Date(typeof t==='number'?t*1000:t).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—'
+const age=t=>t==null?'—':Math.floor(t/60)+' min '+t%60+' s'
+const badge=(s,c='')=>'<em class="'+c+'">'+esc(s)+'</em>'
+function card(id,title,info,body){$(id).insertAdjacentHTML('beforeend','<article><div class="line"><h3>'+esc(title)+'</h3>'+info+'</div>'+body+'</article>')}
+const done=data.at>=data.window.end
+if(!done)setTimeout(()=>location.reload(),60000)
+$('date').textContent='Ostatni raport · '+dt(data.at)
+$('counter').textContent=data.count+' / 2880 próbek'
+$('period').textContent=dt(data.window.start)+' – '+dt(data.window.end)+' · braki pomiarów '+data.metrics.either.missed
+const late=!done && (now-data.at>150 || !data.latest || now-Date.parse(data.latest.at)/1000>150)
+$('banner').className=late?'bad':done?'ok':'warn'
+$('banner').textContent=late?'Przerwa w monitoringu. Sprawdź komputer i proces rejestracji.':done?'Okno pomiarowe zakończone. Raport historyczny.':'Pomiar w toku · ostatnia próbka '+dt(data.latest?.at)+' · stan dotyczy chwili pomiaru'
+const names={fresh:'Aktualne',stale:'Opóźnienie',missing:'Brak pomiaru',error:'Błąd'}
+for(const [k,title] of Object.entries({imgw:'IMGW · SRI',opera:'OPERA · DBZH',either:'Co najmniej jedno źródło'})){
+ const m=data.metrics[k], last=m.states.at(-1)||'missing', r=data.latest?.[k]
+ const bar=m.states.slice(-60).map((s,i)=>'<i class="'+s+'" title="'+names[s]+' · '+dt(data.window.start+60*(Math.max(0,m.states.length-60)+i))+'"></i>').join('')
+ card('radar',title,badge(names[last],last==='fresh'?'ok':last==='stale'?'warn':'bad'),'<strong>'+(data.count?(100*m.fresh/data.count).toFixed(1)+'%':'—')+'</strong><p>'+m.fresh+' aktualnych · '+m.stale+' opóźnionych · '+m.errors+' błędów</p><div class="track">'+bar+'</div><p>Najdłuższa przerwa · '+m.longest+' min</p>'+(k==='either'?'<p>Liczymy minuty z przynajmniej jednym aktualnym indeksem.</p>':'<p>Skan · '+dt(r?.observed)+'<br>Wiek · '+age(r?.age)+' · HTTP '+(r?.http??'—')+'<br>API p50 / p95 · '+(m.p50??'—')+' / '+(m.p95??'—')+' ms</p>'))
+}
+const valid=k=>srv[k]?.at&&!srv[k].error&&data.at-srv[k].at<900
+const maps=srv.map?.data, av=srv.snow?.data
+card('services','Worker',valid('api')&&srv.api.data.status==='ok'?badge('Odpowiada','ok'):badge('Sprawdź','bad'),'<p>Kontrola /health · '+dt(srv.api?.at)+'</p><p>Sprawdza tylko działanie Workera.</p>')
+card('services','Katalog online',valid('map')&&maps?.sets?badge(maps.sets+' zestawów','ok'):badge('Brak aktualnych danych','warn'),'<strong>'+(maps?.tiles?.toLocaleString('pl-PL')??'—')+'</strong><p>kafli w katalogu · '+dt(srv.map?.at)+'</p>')
+const storage=srv.storage
+if(storage)card('services','R2 · Cloudflare',badge('Odczyt · '+dt(storage.at)),'<strong>'+esc(storage.maps)+'</strong><p>Mapy · '+Number(storage.mapObjects)+' plików<br>Pogoda · '+esc(storage.weather)+' · '+Number(storage.weatherObjects)+' plików<br>Operacje A / B · '+esc(storage.a)+' / '+esc(storage.b)+'<br>'+esc(storage.period)+' · '+esc(storage.billing)+'</p>')
+else card('services','R2 · miejsce',badge('Szacunek'),'<strong>'+(maps?(maps.sourceBytes/1e9).toFixed(2)+' GB':'—')+'</strong><p>Źródłowe MBTiles i cieniowanie po deduplikacji. Faktyczne użycie R2 i rachunek wymagają danych z konta.</p>')
+$('avtime').textContent='Publikacja · '+dt(av?.generated)+' · kontrola '+dt(srv.snow?.at)
+for(const [org,key] of Object.entries({TOPR:'topr',GOPR:'gopr',HZS:'slovakia'})){
+ const d=av?.orgs[org], ok=valid('snow')&&data.at-av.generated<2700&&av.sources[key]==='ok'&&d?.active>0&&!d.invalid&&d.until>data.at
+ card('av',org,ok?badge('Dane ważne','ok'):badge('Sprawdź źródło','warn'),'<p>Aktywne · '+(d?.active??'—')+' &nbsp; Przyszłe · '+(d?.future??'—')+'<br>Najbliższy koniec ważności · '+dt(d?.until)+'</p>')
+}
+for(const repo of ['namiar-maps','Namiar']){
+ const s=srv[repo], d=s?.data, rows=Object.values(d?.rows||{}), base='https://github.com/WSDL-Studio/'+repo+'/actions'
+ const success=rows.filter(r=>r.status==='success'&&(!r.state||r.state==='active')).length
+ const state=r=>r.state&&r.state!=='active'?r.state:r.status
+ const rank=r=>['failure','timed_out','action_required'].includes(state(r))?0:state(r)==='success'?2:1
+ let body='<p>'+(d?.snapshot?'Częściowy zapis z GitHuba. Pełny widok wymaga dostępu przez gh.':s?.error?'Brak odświeżenia. Sprawdź dostęp GitHub CLI i limit API.':'Odświeżono '+dt(s?.at)+' · lista z '+dt(d?.inventory))+' · <a href="'+base+'">Wszystkie przebiegi ↗</a></p>'
+ for(const r of rows.sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name))){
+  const url=r.id?base+'/runs/'+Number(r.id):base
+  body+='<div class="row"><a href="'+url+'">'+esc(r.name)+'</a><small>'+dt(r.at)+'</small>'+badge(state(r),['bad','warn','ok'][rank(r)])+'</div>'
+ }
+ $('ci').insertAdjacentHTML('beforeend','<details open><summary><b>'+repo+'</b> · sukces '+success+' / '+(d?.total??'—')+'</summary><article>'+body+'</article></details>')
+}
+</script></html>

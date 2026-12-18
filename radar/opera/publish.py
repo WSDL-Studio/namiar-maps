@@ -1,5 +1,6 @@
 """Incremental, opt-in DEV publisher for EUMETNET OPERA CIRRUS (Python 3.12)."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import base64
 import datetime as dt
 import hashlib
@@ -7,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tempfile
 import time
 from urllib.request import Request, urlopen
@@ -110,7 +113,7 @@ def previous(doc, now):
     return result
 
 
-def publish(store, now, listing=discover, convert=render, batch=3, clock=None):
+def publish(store, now, listing=discover, convert=render, batch=3, clock=None, after=None):
     """Validate all inputs before writes. The only mutable key is swapped last with CAS."""
     raw, etag = store.read(INDEX)
     old = previous(json.loads(raw) if raw is not None else None, now)
@@ -124,6 +127,8 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None):
                if (latest-t).total_seconds() < WINDOW and
                (t not in kept or kept[t]["sourceETag"] != scans[t][1])]
     if not pending:
+        if after:
+            after(raw)
         return "unchanged"
     blobs = {}
     for t in pending[:batch]:
@@ -138,15 +143,22 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None):
     for path, data in blobs.items():
         store.ensure(path, data)
     # Verify even the reused part of the window before advancing the pointer.
-    for path, sha in {f["path"]: f["sha256"] for f in frames}.items():
+    def verify(item):
+        path, sha = item
         data, _ = store.read(path)
         c.require(data is not None and digest(data) == sha and
                   all(f["size"] == len(data) for f in frames if f["path"] == path),
                   "missing or corrupt frame")
+    unique = {f["path"]: f["sha256"] for f in frames}
+    # Reuse the S3 client's HTTP pool. No concurrent pointer writes or extra requests.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(verify, unique.items()))
     finish = clock() if clock else now
     c.require(now <= finish and (finish-latest).total_seconds() <= LAG, "stale before commit")
     doc = manifest(frames, finish)
     store.commit(encode(doc), etag)
+    if after and raw:
+        after(raw)
     return f'{doc["revision"]} {len(frames)}/36 latest={latest.strftime(ISO)}'
 
 
@@ -223,6 +235,12 @@ def utcnow():
     return dt.datetime.now(UTC).replace(microsecond=0)
 
 
+def retention(raw):
+    if utcnow().hour == 2:
+        script = Path(__file__).resolve().parents[1] / "ops" / "retention.py"
+        subprocess.run([sys.executable, str(script), "opera"], check=True, input=raw, timeout=180)
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     target = cli.add_mutually_exclusive_group(required=True)
@@ -234,7 +252,7 @@ if __name__ == "__main__":
     while True:
         started = time.monotonic()
         try:
-            print(utcnow(), publish(store, utcnow(), clock=utcnow), flush=True)
+            print(utcnow(), publish(store, utcnow(), clock=utcnow, after=retention if args.r2_dev else None), flush=True)
         except Exception as exc:
             if not args.loop:
                 raise

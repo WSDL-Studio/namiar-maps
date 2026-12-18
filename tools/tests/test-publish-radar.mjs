@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { plan, validatePng, publishRelease, mirror, retrying, objectStore } from '../publish-radar.mjs';
 
@@ -145,3 +146,37 @@ b.objects.set('current.json',{bytes:Buffer.from('{"n":9}'),etag:'"other"'});
 assert.throws(() => b.store.replace(second, seen), /pointer verification failed/);
 assert.equal(bucket().store.current(), null);
 console.log('Radar publication tests passed');
+
+{
+  const verified = release();
+  for (const [name,data] of files) verified.remote.set(name,data);
+  verified.api.digest = name => 'sha256:'+createHash('sha256').update(verified.remote.get(name)).digest('hex');
+  verified.api.download = () => { throw Error('unexpected download'); };
+  publishRelease(verified.api,next,previous,files,true);
+  verified.remote.set([...files.keys()][0],corrupt);
+  assert.throws(()=>publishRelease(verified.api,next,previous,files,true),/digest mismatch/);
+  verified.api.digest = () => undefined;
+  assert.throws(()=>publishRelease(verified.api,next,previous,files,true),/unexpected download/);
+}
+{
+  const same = {...store,current:()=>({data:events[2]})};
+  mirror(same,doc,files,now+1799999);
+  assert.equal(events.length,3);
+  mirror(same,doc,files,now+1800000);
+  assert.equal(events.length,6);
+  assert.equal(events[5].checkedAt,new Date(now+1800000).toISOString());
+  const changed = new Map([...files].map(([n])=>[n,corrupt]));
+  mirror(same,doc,changed,now+1);
+  assert.equal(events.length,9);
+  assert.notEqual(events[8].revision,events[2].revision);
+}
+{
+  const raw={readOptional:()=>({bytes:image})};
+  objectStore(raw).ensure('frames/a.png',image,'image/png');
+  assert.throws(()=>objectStore(raw).ensure('frames/a.png',corrupt,'image/png'),/verification/);
+  let writes=0;
+  objectStore({readOptional:()=>null,put:()=>writes++,get:()=>({bytes:image})})
+    .ensure('frames/a.png',image,'image/png');
+  assert.equal(writes,1);
+}
+console.log('Fast path tests passed');
