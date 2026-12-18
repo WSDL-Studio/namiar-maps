@@ -140,41 +140,82 @@ export function mirror(store, doc, files, now) {
   store.replace(Buffer.from(JSON.stringify(current)), pointer?.etag);
 }
 
+const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// Repeats one remote call after a transient fault. A failed precondition is an answer, so it is never repeated.
+export function retrying(call, pause = sleep, attempts = 3) {
+  return (...args) => {
+    for (let n = 1; ; n++) {
+      try { return call(...args); }
+      catch (error) {
+        if (error.precondition || n === attempts) throw error;
+        console.warn('R2 call failed (attempt ' + n + '/' + attempts + '): ' + error.message);
+        pause(2000 * n);
+      }
+    }
+  };
+}
+
+// The store mirror() writes to, on top of three remote calls: exists(key), get(key) and put(key,data,type,etag).
+// A put that timed out may still have reached R2, and its repeat then fails the precondition. That case and a
+// concurrent writer look the same here, so the bytes read back decide: equal bytes are a success.
+export function objectStore(remote) {
+  const put = (key, data, type, etag) => {
+    try { remote.put(key, data, type, etag); }
+    catch (error) { if (!error.precondition) throw error; }
+  };
+  return {
+    current() {
+      if (!remote.exists('current.json')) return null;
+      const {bytes,etag} = remote.get('current.json');
+      check(etag, 'missing R2 ETag');
+      return {data:JSON.parse(bytes),etag};
+    },
+    ensure(key,data,type) {
+      if (!remote.exists(key)) put(key,data,type);
+      check(remote.get(key).bytes.equals(data), 'R2 object verification failed');
+    },
+    replace(data,etag) {
+      put('current.json',data,'application/json',etag);
+      check(remote.get('current.json').bytes.equals(data), 'R2 pointer verification failed');
+    }
+  };
+}
+
 function r2() {
   const account = process.env.R2_ACCOUNT_ID;
   check(/^[0-9a-f]{32}$/.test(account ?? '') && process.env.AWS_ACCESS_KEY_ID &&
     process.env.AWS_SECRET_ACCESS_KEY, 'missing DEV R2 configuration');
   const endpoint = 'https://' + account + '.r2.cloudflarestorage.com';
-  const aws = (action,...args) => JSON.parse(execFileSync('aws', ['--no-cli-pager','--output','json',
-    '--region','auto','--endpoint-url',endpoint,'s3api',action,'--bucket','namiar-weather-public',...args],
-    {timeout:30000,env:{...process.env,AWS_REQUEST_CHECKSUM_CALCULATION:'when_required'}}).toString() || '{}');
-  const exists = key => (aws('list-objects-v2','--prefix',prefix+key,'--no-paginate').Contents ?? [])
-    .some(entry => entry.Key === prefix+key);
-  const get = key => {
-    const meta = aws('get-object','--key',prefix+key,'r2-read.tmp');
-    return {bytes:readFileSync('r2-read.tmp'),etag:meta.ETag};
-  };
-  const put = (key,data,type,etag) => {
-    writeFileSync('r2-write.tmp',data);
-    aws('put-object','--key',prefix+key,'--body','r2-write.tmp','--content-type',type,
-      ...(etag ? ['--if-match',etag] : ['--if-none-match','*']));
-  };
-  return {
-    current() {
-      if (!exists('current.json')) return null;
-      const {bytes,etag} = get('current.json');
-      check(etag, 'missing R2 ETag');
-      return {data:JSON.parse(bytes),etag};
-    },
-    ensure(key,data,type) {
-      if (!exists(key)) put(key,data,type);
-      check(get(key).bytes.equals(data), 'R2 object verification failed');
-    },
-    replace(data,etag) {
-      put('current.json',data,'application/json',etag);
-      check(get('current.json').bytes.equals(data), 'R2 pointer verification failed');
+  // The CLI gives up on a stalled socket first (10 s to connect, 20 s per read) and repeats the request itself.
+  // The process limit is only a backstop above that, so a slow answer no longer kills a call the CLI could finish.
+  const aws = retrying((action,...args) => {
+    try {
+      return JSON.parse(execFileSync('aws', ['--no-cli-pager','--output','json','--region','auto',
+        '--cli-connect-timeout','10','--cli-read-timeout','20','--endpoint-url',endpoint,
+        's3api',action,'--bucket','namiar-weather-public',...args],
+        {timeout:120000,stdio:['ignore','pipe','pipe'],
+          env:{...process.env,AWS_REQUEST_CHECKSUM_CALCULATION:'when_required',AWS_MAX_ATTEMPTS:'3'}}).toString() || '{}');
+    } catch (cause) {
+      const said = (cause.stderr ?? '').toString().trim().split('\n').at(-1);
+      const error = Error('aws s3api ' + action + ': ' + (said || cause.message));
+      error.precondition = /PreconditionFailed|\(412\)/.test(said);
+      throw error;
     }
-  };
+  });
+  return objectStore({
+    exists: key => (aws('list-objects-v2','--prefix',prefix+key,'--no-paginate').Contents ?? [])
+      .some(entry => entry.Key === prefix+key),
+    get: key => {
+      const meta = aws('get-object','--key',prefix+key,'r2-read.tmp');
+      return {bytes:readFileSync('r2-read.tmp'),etag:meta.ETag};
+    },
+    put: (key,data,type,etag) => {
+      writeFileSync('r2-write.tmp',data);
+      aws('put-object','--key',prefix+key,'--body','r2-write.tmp','--content-type',type,
+        ...(etag ? ['--if-match',etag] : ['--if-none-match','*']));
+    }
+  });
 }
 
 function main(mode) {
