@@ -1,0 +1,244 @@
+"""Incremental, opt-in DEV publisher for EUMETNET OPERA CIRRUS (Python 3.12)."""
+import argparse
+import base64
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import time
+from urllib.request import Request, urlopen
+from xml.etree import ElementTree as ET
+
+import convert as c
+
+UTC = dt.UTC
+ORD = "https://s3.r1.cloud.eumetsat.int/openradar-24h/"
+BUCKET = "namiar-weather-public"
+PREFIX = "dev/weather/opera/"
+INDEX = "manifest.json"
+WINDOW = 10800
+STEP = 300
+LAG = 600
+LIMIT = 16 * 1024 * 1024
+PNG_LIMIT = 2 * 1024 * 1024
+ISO = "%Y-%m-%dT%H:%M:%SZ"
+TAG = re.compile(r'[A-Fa-f0-9]{32}(?:-\d+)?')
+SHA = re.compile("[a-f0-9]{64}")
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def encode(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def fetch(url, etag=None):
+    headers = {"User-Agent": "Namiar-OPERA-DEV/1 (+https://github.com/WSDL-Studio/namiar-maps)"}
+    if etag:
+        headers["If-Match"] = f'"{etag}"'
+    with urlopen(Request(url, headers=headers), timeout=15) as response:
+        c.require(response.geturl().startswith(ORD), "unexpected ORD origin")
+        if etag:
+            c.require(response.headers.get("ETag", "").strip('"') == etag, "source changed during download")
+        raw = response.read(LIMIT + 1)
+        c.require(0 < len(raw) <= LIMIT, "invalid response size")
+        return raw
+
+
+def discover(now, get=fetch):
+    """Use UTC keys, including yesterday across midnight. Never follow URLs from XML."""
+    found = {}
+    oldest = now - dt.timedelta(seconds=WINDOW + LAG)
+    for day in sorted({now.date(), oldest.date()}, reverse=True):
+        prefix = day.strftime("%Y/%m/%d/OPERA/COMP/")
+        root = ET.fromstring(get(ORD + "?list-type=2&prefix=" + prefix))
+        c.require(root.findtext("{*}IsTruncated") == "false", "incomplete ORD index")
+        for entry in root.findall("{*}Contents"):
+            key = entry.findtext("{*}Key", "")
+            match = c.FILENAME.fullmatch(key.removeprefix(prefix))
+            if not key.startswith(prefix) or not match or match[2] != "DBZH":
+                continue
+            when = dt.datetime.strptime(match[1], "%Y%m%dT%H%M").replace(tzinfo=UTC)
+            if when.date() != day or not oldest < when <= now:
+                continue
+            tag = entry.findtext("{*}ETag", "").strip('"')
+            c.require(TAG.fullmatch(tag) and when.minute % 5 == 0 and when not in found, "invalid scan")
+            found[when] = (key, tag)
+    return found
+
+
+def render(when, source):
+    key, tag = source
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "scan.h5"
+        path.write_bytes(fetch(ORD + key, tag))
+        return c.convert(path, "DBZH", when)
+
+
+def manifest(frames, now):
+    layer = dict(id="opera-dbzh", product="CIRRUS", quantity="DBZH", unit="dBZ",
+                 grid=c.grid("DBZH"), cadenceSeconds=STEP, maxLagSeconds=LAG,
+                 windowSeconds=WINDOW, expectedFrames=WINDOW // STEP, frames=frames)
+    doc = dict(schemaVersion=2, previewOnly=True, source="EUMETNET OPERA", sourceUrl=c.SOURCE,
+               license="https://creativecommons.org/licenses/by/4.0/", changes="crop-reproject-8bit",
+               generatedAt=now.strftime(ISO), layers=[layer])
+    return dict(doc, revision=digest(encode(doc)))
+
+
+def previous(doc, now):
+    if doc is None:
+        return {}
+    generated = dt.datetime.strptime(doc["generatedAt"], ISO).replace(tzinfo=UTC)
+    frames = doc["layers"][0]["frames"]
+    c.require(0 < len(frames) <= WINDOW // STEP and doc == manifest(frames, generated),
+              "invalid previous manifest")
+    result = {}
+    for f in frames:
+        when = dt.datetime.strptime(f["observedAt"], ISO).replace(tzinfo=UTC)
+        c.require(when.strftime(ISO) == f["observedAt"] and when <= generated <= now
+                  and when.second == 0 and when.minute % 5 == 0 and when not in result, "invalid time")
+        c.require(SHA.fullmatch(f["sha256"]) and f["path"] == 'frames/' + f["sha256"] + '.png'
+                  and 0 < f["size"] <= PNG_LIMIT and TAG.fullmatch(f["sourceETag"]), "invalid frame")
+        result[when] = f
+    c.require(list(result) == sorted(result) and (max(result)-min(result)).total_seconds() < WINDOW,
+              "invalid frame order or window")
+    return result
+
+
+def publish(store, now, listing=discover, convert=render, batch=3, clock=None):
+    """Validate all inputs before writes. The only mutable key is swapped last with CAS."""
+    raw, etag = store.read(INDEX)
+    old = previous(json.loads(raw) if raw is not None else None, now)
+    scans = listing(now)
+    c.require(scans, "no recent DBZH")
+    latest = max(scans)
+    c.require(not old or latest >= max(old), "refusing rollback")
+    c.require(0 <= (now - latest).total_seconds() <= LAG, "latest scan outside freshness window")
+    kept = {t: f for t, f in old.items() if (latest-t).total_seconds() < WINDOW}
+    pending = [t for t in sorted(scans, reverse=True)
+               if (latest-t).total_seconds() < WINDOW and
+               (t not in kept or kept[t]["sourceETag"] != scans[t][1])]
+    if not pending:
+        return "unchanged"
+    blobs = {}
+    for t in pending[:batch]:
+        png = convert(t, scans[t])
+        sha = digest(png)
+        path = "frames/" + sha + ".png"
+        blobs[path] = png
+        kept[t] = dict(observedAt=t.strftime(ISO), path=path, sha256=sha, size=len(png),
+                       sourceETag=scans[t][1])
+    frames = [kept[t] for t in sorted(kept)]
+    previous(manifest(frames, now), now)
+    for path, data in blobs.items():
+        store.ensure(path, data)
+    # Verify even the reused part of the window before advancing the pointer.
+    for path, sha in {f["path"]: f["sha256"] for f in frames}.items():
+        data, _ = store.read(path)
+        c.require(data is not None and digest(data) == sha and
+                  all(f["size"] == len(data) for f in frames if f["path"] == path),
+                  "missing or corrupt frame")
+    finish = clock() if clock else now
+    c.require(now <= finish and (finish-latest).total_seconds() <= LAG, "stale before commit")
+    doc = manifest(frames, finish)
+    store.commit(encode(doc), etag)
+    return f'{doc["revision"]} {len(frames)}/36 latest={latest.strftime(ISO)}'
+
+
+class Local:
+    """Single-process dry run using a directory with the same layout as the R2 prefix."""
+    def __init__(self, path):
+        self.path = path
+        (path / "frames").mkdir(parents=True, exist_ok=True)
+
+    def read(self, key):
+        p = self.path / key
+        if not p.exists():
+            return None, None
+        data = p.read_bytes()
+        return data, digest(data)
+
+    def ensure(self, key, data):
+        if not (self.path / key).exists():
+            (self.path / key).write_bytes(data)
+
+    def commit(self, data, etag):
+        c.require(self.read(INDEX)[1] == etag, "local manifest changed")
+        with tempfile.NamedTemporaryFile(dir=self.path, delete=False) as f:
+            f.write(data)
+        Path(f.name).replace(self.path / INDEX)
+
+
+class Weather:
+    def __init__(self):
+        import boto3
+        from botocore.config import Config
+        from botocore.exceptions import ClientError
+        self.error = ClientError
+        account = os.environ["R2_ACCOUNT_ID"]
+        c.require(os.getenv("OPERA_R2_DEV") == "true" and re.fullmatch("[0-9a-f]{32}", account)
+                  and os.getenv("AWS_ACCESS_KEY_ID") and os.getenv("AWS_SECRET_ACCESS_KEY"),
+                  "missing DEV opt-in or credentials")
+        self.s3 = boto3.client("s3", region_name="auto",
+                               endpoint_url=f"https://{account}.r2.cloudflarestorage.com",
+                               config=Config(request_checksum_calculation="when_required",
+                                             retries={"max_attempts": 3}))
+
+    def read(self, key):
+        try:
+            obj = self.s3.get_object(Bucket=BUCKET, Key=PREFIX+key)
+        except self.error as exc:
+            if exc.response["Error"]["Code"] in ("NoSuchKey", "404"):
+                return None, None
+            raise
+        limit = 65536 if key == INDEX else PNG_LIMIT
+        with obj["Body"] as body:
+            data = body.read(limit+1)
+        c.require(0 < len(data) <= limit, "invalid R2 object size")
+        return data, obj["ETag"]
+
+    def put(self, key, data, mime, etag=None):
+        condition = {"IfMatch": etag} if etag else {"IfNoneMatch": "*"}
+        self.s3.put_object(Bucket=BUCKET, Key=PREFIX+key, Body=data, ContentType=mime,
+                           ContentMD5=base64.b64encode(hashlib.md5(data).digest()).decode(), **condition)
+
+    def ensure(self, key, data):
+        try:
+            self.put(key, data, "image/png")
+        except self.error as exc:
+            # A duplicate is safe only after publish() reads back and hashes it.
+            if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+                raise
+
+    def commit(self, data, etag):
+        self.put(INDEX, data, "application/json", etag)
+
+
+def utcnow():
+    return dt.datetime.now(UTC).replace(microsecond=0)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    target = cli.add_mutually_exclusive_group(required=True)
+    target.add_argument("--out", type=Path)
+    target.add_argument("--r2-dev", action="store_true")
+    cli.add_argument("--loop", action="store_true", help="Single producer, one check per minute")
+    args = cli.parse_args()
+    store = Weather() if args.r2_dev else Local(args.out)
+    while True:
+        started = time.monotonic()
+        try:
+            print(utcnow(), publish(store, utcnow(), clock=utcnow), flush=True)
+        except Exception as exc:
+            if not args.loop:
+                raise
+            print(utcnow(), "publish failed", type(exc).__name__, flush=True)
+        if not args.loop:
+            break
+        time.sleep(max(1, 60 - (time.monotonic() - started)))
