@@ -3,9 +3,14 @@ name: COSMO forecast (IMGW model for the mountain ranges)
 # Builds cosmo-forecast.bin.gz in the release "weather-cosmo": the IMGW-PIB COSMO 2.8 km forecast (high-value dataset)
 # cut down to the grid points of the mountain ranges in maps.json and a few surface fields. Format: tools/cosmo.py.
 # IMGW publishes a run every 6 hours, often hours late; a run already published is not built again.
-# Not scheduled yet: started by hand until the owner decides on the rhythm.
+# Hourly discovery tolerates late source runs. Only new model cycles need large GRIB downloads.
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "37 * * * *"
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cosmo.yml']
 
 permissions:
   contents: write
@@ -16,24 +21,34 @@ concurrency:
 
 jobs:
   publish:
+    if: github.repository == 'WSDL-Studio/namiar-maps' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      GH_TOKEN: ${{ github.token }}
       TAG: weather-cosmo
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Offline forecast and release checks
+        run: |
+          python3 tools/tests/test_cosmo.py
+          python3 -m unittest discover -s forecast
       - name: Dependencies
         run: pip install eccodes==2.50.0
       - name: Inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh release download latest -p maps.json -O maps.json
-          gh release download "$TAG" -p cosmo-forecast.bin.gz -O prev.bin.gz || true
+          gh release download "$TAG" -p cosmo-forecast.bin.gz -O prev.bin.gz
       - name: Forecast
         run: python3 tools/cosmo.py --maps maps.json --out out --previous prev.bin.gz
+      - name: Require a valid forecast and prevent rollback
+        run: python3 forecast/check_cosmo.py prev.bin.gz out/cosmo-forecast.bin.gz
       - name: Upload
         if: hashFiles('out/cosmo-forecast.bin.gz') != ''
         uses: ./.github/actions/release-upload
@@ -42,3 +57,11 @@ jobs:
           title: "COSMO forecast (IMGW)"
           notes: "IMGW-PIB COSMO 2.8 km forecast for the Namiar app's mountain ranges – overwritten every run. Source: IMGW-PIB public data, processed."
           files: out/cosmo-forecast.bin.gz
+
+      - name: Read back the published release and verify its bytes
+        if: hashFiles('out/cosmo-forecast.bin.gz') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" -p cosmo-forecast.bin.gz -O verified.bin.gz
+          cmp out/cosmo-forecast.bin.gz verified.bin.gz
