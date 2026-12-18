@@ -85,7 +85,13 @@ export function publishRelease(api, next, previous, files, unchanged) {
   const keep = new Set([...previousFiles, ...files.keys()]);
   for (const [name, data] of files) {
     if (!assets.includes(name)) api.upload(name);
-    // Compare even if a failed earlier run already uploaded this filename.
+    // The local bytes passed PNG validation. Compare to the GitHub asset digest when available.
+    const remoteHash = assets.includes(name) && api.digest?.(name);
+    if (remoteHash && /^sha256:[0-9a-f]{64}$/.test(remoteHash)) {
+      check(remoteHash === 'sha256:'+hash(data), 'remote digest mismatch: ' + name);
+      continue;
+    }
+    // Old releases and new uploads may lack a digest. Fall back to byte comparison.
     check(api.download(name).equals(data), 'remote frame mismatch: ' + name);
   }
   if (unchanged) return;
@@ -105,8 +111,10 @@ export function publishRelease(api, next, previous, files, unchanged) {
 
 function github() {
   const gh = (...args) => execFileSync('gh', ['release', ...args], {timeout:30000, maxBuffer:4*1024*1024});
+  const assets = new Map(JSON.parse(gh('view',tag,'--json','assets')).assets.map(a => [a.name,a.digest]));
   return {
-    list: () => JSON.parse(gh('view',tag,'--json','assets')).assets.map(a => a.name),
+    list: () => [...assets.keys()],
+    digest: name => assets.get(name),
     upload: name => gh('upload',tag,'out/'+name),
     download: name => gh('download',tag,'--pattern',name,'--output','-'),
     switchManifest: restore => gh('upload',tag,(restore ? 'previous/' : 'out/')+index,'--clobber'),
@@ -133,11 +141,22 @@ export function mirror(store, doc, files, now) {
   }
   // Bind the revision to the exact source document, including its original generation time.
   next.revision = hash(JSON.stringify(next));
+  // Never refresh checkedAt on the fast path. Audit every new index and at least every 30 minutes.
+  if (pointer) {
+    const {checkedAt, ...stored} = pointer.data;
+    const age = now - Date.parse(checkedAt);
+    const expected = {...next, observedAt:rate.frames.at(-1).observedAt};
+    if (age >= 0 && age < 1800000 && JSON.stringify(stored) === JSON.stringify(expected)) {
+      console.log('Verified unchanged radar index. Retaining last full check time', checkedAt);
+      return pointer.data;
+    }
+  }
   for (const [digest, data] of unique) store.ensure('frames/'+digest+'.png', data, 'image/png');
   store.ensure('revisions/'+next.revision+'.json', Buffer.from(JSON.stringify(next)), 'application/json');
   // Write one self-contained index last so the Worker needs just one R2 read.
   const current = {...next, observedAt: rate.frames.at(-1).observedAt, checkedAt: new Date(now).toISOString()};
   store.replace(Buffer.from(JSON.stringify(current)), pointer?.etag);
+  return pointer?.data ?? null;
 }
 
 const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -172,7 +191,14 @@ export function objectStore(remote) {
       return {data:JSON.parse(bytes),etag};
     },
     ensure(key,data,type) {
-      if (!remote.exists(key)) put(key,data,type);
+      if (remote.readOptional) {
+        const existing = remote.readOptional(key);
+        if (existing) {
+          check(existing.bytes.equals(data), 'R2 object verification failed');
+          return;
+        }
+        put(key,data,type);
+      } else if (!remote.exists(key)) put(key,data,type);
       check(remote.get(key).bytes.equals(data), 'R2 object verification failed');
     },
     replace(data,etag) {
@@ -198,17 +224,24 @@ function r2() {
           env:{...process.env,AWS_REQUEST_CHECKSUM_CALCULATION:'when_required',AWS_MAX_ATTEMPTS:'3'}}).toString() || '{}');
     } catch (cause) {
       const said = (cause.stderr ?? '').toString().trim().split('\n').at(-1);
+      if (action === 'get-object' && /\(NoSuchKey\)|\(404\)/.test(said)) return null;
       const error = Error('aws s3api ' + action + ': ' + (said || cause.message));
       error.precondition = /PreconditionFailed|\(412\)/.test(said);
       throw error;
     }
   });
+  const readOptional = key => {
+    const meta = aws('get-object','--key',prefix+key,'r2-read.tmp');
+    return meta && {bytes:readFileSync('r2-read.tmp'),etag:meta.ETag};
+  };
   return objectStore({
+    readOptional,
     exists: key => (aws('list-objects-v2','--prefix',prefix+key,'--no-paginate').Contents ?? [])
       .some(entry => entry.Key === prefix+key),
     get: key => {
-      const meta = aws('get-object','--key',prefix+key,'r2-read.tmp');
-      return {bytes:readFileSync('r2-read.tmp'),etag:meta.ETag};
+      const obj = readOptional(key);
+      check(obj, 'missing R2 object');
+      return obj;
     },
     put: (key,data,type,etag) => {
       writeFileSync('r2-write.tmp',data);
@@ -239,7 +272,13 @@ function main(mode) {
   if (result.ageSeconds > 600) console.warn('::warning::Radar is archival');
   if (result.count < 36) console.warn('::warning::Partial radar accumulation');
   if (mode === 'github') publishRelease(github(),next,{layers:old.layers,bytes:previous},files,result.unchanged);
-  else if (mode === 'r2') mirror(r2(),result.unchanged ? old : doc,files,now);
+  else if (mode === 'r2') {
+    const before = mirror(r2(),result.unchanged ? old : doc,files,now);
+    if (before && new Date().getUTCHours() === 2) {
+      execFileSync('python3',['radar/ops/retention.py','imgw'],
+        {input:JSON.stringify(before),stdio:['pipe','inherit','inherit'],timeout:180000});
+    }
+  }
   else check(mode === 'check','expected check, github or r2');
 }
 
