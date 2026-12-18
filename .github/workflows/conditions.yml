@@ -3,12 +3,9 @@ name: Warunki (komunikat lawinowy dla aplikacji)
 # Pliki conditions.json (komunikaty, kilka KB – aplikacja pobiera przy każdym uruchomieniu) i avalanche-regions.json
 # (granice regionów EAWS, CC0) w wydaniu „conditions”.
 # Ręcznie: pole „manual” (komunikat do testów, format w tools/conditions.py) i „region”.
-# Automatycznie co godzinę w sezonie: TOPR, HZS (laviny.sk) i GOPR – źródła w tools/conditions.py.
+# W sezonie (listopad–maj UTC) Cloudflare wywołuje workflow_dispatch co 15 minut.
+# Ręczne wywołania pozostają dostępne również poza sezonem.
 on:
-  schedule:
-    # Co godzinę; poza sezonem (czerwiec–październik) przebieg kończy się od razu (krok „Sezon”).
-    # Lista miesięcy w polu cron („11,12,1,…”) nie uruchamiała akcji wcale (retest 5, O33).
-    - cron: "23 * * * *"
   workflow_dispatch:
     inputs:
       manual:
@@ -32,23 +29,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Sezon
-        id: season
-        run: |
-          m=$(date -u +%-m)
-          if [ "${{ github.event_name }}" = schedule ] && [ "$m" -ge 6 ] && [ "$m" -le 10 ]; then echo on=0 >> "$GITHUB_OUTPUT"; else echo on=1 >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
-        if: steps.season.outputs.on == '1'
       - name: Poprzednie granice regionów
         # Zapas na awarię regions.avalanches.org: kraj, którego nie uda się pobrać, zostaje z poprzedniego pliku
         # (tools/conditions.py --keep-regions). Brak poprzedniego pliku (pierwszy przebieg) nie jest błędem.
-        if: steps.season.outputs.on == '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download conditions -p avalanche-regions.json -O prev-regions.json || true
       - name: conditions.json
         id: build
-        if: steps.season.outputs.on == '1'
         env:
           MANUAL: ${{ inputs.manual }}
           REGION: ${{ inputs.region }}
@@ -60,7 +49,7 @@ jobs:
           python3 tools/conditions.py "${args[@]}" conditions.json || echo "sources_failed=1" >> "$GITHUB_OUTPUT"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"; cat conditions.json >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Wydanie „conditions”
-        if: steps.season.outputs.on == '1' && hashFiles('conditions.json') != ''
+        if: hashFiles('conditions.json') != ''
         uses: ./.github/actions/release-upload
         with:
           tag: conditions
