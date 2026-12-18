@@ -235,6 +235,40 @@ def utcnow():
     return dt.datetime.now(UTC).replace(microsecond=0)
 
 
+def await_scan(listing=discover, clock=utcnow, sleep=time.sleep):
+    """Wait only for the selected cycle. Current 5-minute jobs usually need just one list."""
+    start = clock()
+    # Target the most recent five-minute scan at least four minutes old.
+    epoch = int(start.timestamp())
+    target = dt.datetime.fromtimestamp((epoch - 240) // STEP * STEP, UTC)
+    offsets = (260, 270, 285, 300, 330, 390, 450)
+    age = (start - target).total_seconds()
+    # Start immediately when already in the normal delivery window. Do not retry
+    # a request in the same second or catch up on every missed historic attempt.
+    schedule = [max(age, offsets[0])]
+    schedule += [t for t in offsets if t >= schedule[0] + 8]
+    calls = 0
+    for offset in schedule:
+        before = clock()
+        wait = offset - (before - target).total_seconds()
+        if wait < -1 and calls and offset != schedule[-1]:
+            continue
+        if wait > 0:
+            sleep(wait)
+        now = clock()
+        if calls and (now - target).total_seconds() > offsets[-1] + 2:
+            break
+        scans = listing(now)
+        calls += 1
+        if scans and max(scans) >= target:
+            break
+    latest = max(scans).strftime(ISO) if scans else 'missing'
+    print(f"OPERA target={target.strftime(ISO)} latest={latest} listings={calls}", flush=True)
+    if not scans or max(scans) < target:
+        print("::warning::ORD scan delayed beyond retry window", flush=True)
+    return scans
+
+
 def retention(raw):
     if utcnow().hour == 2:
         script = Path(__file__).resolve().parents[1] / "ops" / "retention.py"
@@ -252,7 +286,12 @@ if __name__ == "__main__":
     while True:
         started = time.monotonic()
         try:
-            print(utcnow(), publish(store, utcnow(), clock=utcnow, after=retention if args.r2_dev else None), flush=True)
+            if args.r2_dev and not args.loop:
+                scans = await_scan()
+                result = publish(store, utcnow(), listing=lambda _: scans, clock=utcnow, after=retention)
+            else:
+                result = publish(store, utcnow(), clock=utcnow, after=retention if args.r2_dev else None)
+            print(utcnow(), result, flush=True)
         except Exception as exc:
             if not args.loop:
                 raise
