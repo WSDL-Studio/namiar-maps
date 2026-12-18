@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { plan, validatePng, publishRelease, mirror } from '../publish-radar.mjs';
+import { plan, validatePng, publishRelease, mirror, retrying, objectStore } from '../publish-radar.mjs';
 
 const base = 'https://github.com/WSDL-Studio/namiar-maps/releases/download/weather-radar/';
 const grid = {projection:'aeqd',encoding:'log-rate-v1',lat0:49,lon0:20,x0:-1,y0:1,radius:6370997,dx:1,dy:1,width:2,height:2};
@@ -86,4 +86,62 @@ assert.equal(events[2].observedAt,doc.layers[0].frames[0].observedAt);
 assert.throws(() => mirror({...store,ensure:()=>{throw Error('write failed');}},doc,files,now), /write failed/);
 assert.throws(() => mirror({...store,current:()=>({data:events[2]})},prev,files,now), /rollback/);
 assert.equal(events.length,3);
+// R2 store: transient faults are repeated, and a write that landed before its timeout is not an error.
+const timeout = () => Error('spawnSync aws ETIMEDOUT');
+const refused = () => Object.assign(Error('PreconditionFailed'), {precondition:true});
+function bucket(fault = {}) {
+  const objects = new Map();
+  const calls = {exists:0, get:0, put:0};
+  const fail = name => { if (fault[name]?.length) { const f = fault[name].shift(); if (f) throw f(); } };
+  const raw = {
+    exists: key => { calls.exists++; fail('exists'); return objects.has(key); },
+    get: key => { calls.get++; fail('get'); return {bytes:objects.get(key).bytes, etag:objects.get(key).etag}; },
+    put: (key,data,type,etag) => {
+      calls.put++;
+      const held = objects.get(key);
+      if (etag ? held?.etag !== etag : held) throw refused();
+      const lost = fault.put?.length ? fault.put.shift() : null;
+      if (lost !== 'before') objects.set(key, {bytes:Buffer.from(data), etag:'"'+calls.put+'"'});
+      if (lost) throw timeout();
+    }
+  };
+  const pauses = [];
+  const wrap = f => retrying(f, ms => pauses.push(ms));
+  return {objects, calls, pauses, store:objectStore({exists:wrap(raw.exists), get:wrap(raw.get), put:wrap(raw.put)})};
+}
+const image = Buffer.from('frame');
+// The failure of run 50357442654: one read timed out. It is read again and the mirror goes on.
+let b = bucket({get:[timeout]});
+b.store.ensure('frames/a.png',image,'image/png');
+assert.deepEqual([b.calls.put,b.calls.get,b.pauses.length],[1,2,1]);
+// A read that never answers still fails, after three attempts.
+b = bucket({get:[timeout,timeout,timeout]});
+assert.throws(() => b.store.ensure('frames/a.png',image,'image/png'), /ETIMEDOUT/);
+assert.equal(b.calls.get,3);
+// The upload reached R2 but its answer was lost: the repeat is refused, the bytes match, so it counts as written.
+b = bucket({put:['after']});
+b.store.ensure('frames/a.png',image,'image/png');
+assert.equal(b.calls.put,2);
+assert.ok(b.objects.get('frames/a.png').bytes.equals(image));
+// The upload was lost on the way: the repeat writes it.
+b = bucket({put:['before']});
+b.store.ensure('frames/a.png',image,'image/png');
+assert.ok(b.objects.get('frames/a.png').bytes.equals(image));
+// An object that is already there with other bytes is never accepted.
+b = bucket();
+b.objects.set('frames/a.png',{bytes:Buffer.from('other'),etag:'"x"'});
+assert.throws(() => b.store.ensure('frames/a.png',image,'image/png'), /verification failed/);
+assert.equal(b.calls.put,0);
+// Pointer: same rule with If-Match. A lost answer is fine, a concurrent writer is not.
+const first = Buffer.from('{"n":1}'), second = Buffer.from('{"n":2}');
+b = bucket({put:[null,'after']});
+b.store.replace(first);
+b.store.replace(second, b.store.current().etag);
+assert.ok(b.objects.get('current.json').bytes.equals(second));
+b = bucket();
+b.store.replace(first);
+const seen = b.store.current().etag;
+b.objects.set('current.json',{bytes:Buffer.from('{"n":9}'),etag:'"other"'});
+assert.throws(() => b.store.replace(second, seen), /pointer verification failed/);
+assert.equal(bucket().store.current(), null);
 console.log('Radar publication tests passed');

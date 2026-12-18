@@ -30,6 +30,7 @@ on:
       - "!tools/walktiles.py"
       - "!tools/wiki_texts.py"
       - "!tools/powiaty.py"
+      - "!tools/publish-radar.mjs"
       - "!tools/tests/**"
 
 permissions:
