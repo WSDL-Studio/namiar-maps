@@ -1,5 +1,8 @@
 """Mirror a complete vector-tiles release to DEV, switching the R2 index last."""
-from contextlib import closing
+from contextlib import closing, contextmanager
+import argparse
+import time
+import uuid
 import base64
 import datetime as dt
 import gzip
@@ -18,6 +21,17 @@ from pmtiles.reader import MmapSource, Reader, all_tiles
 BUCKET = "namiar-maps-public"
 ROOT = "dev/maps/v1/"
 CURRENT = ROOT + "current.json"
+LIMIT = 15_000_000_000
+RESERVE = 1_000_000
+GRACE_MS = 72 * 3600 * 1000
+LOCK = ROOT + "writer.json"
+# The legacy Tatry URLs always remain addressable, even without current.json.
+PINNED = {
+    "484d02d21e91e0c38c3ab494a3de8233547bb4107aa83161baa1986a49d4b278.pmtiles",
+    "77fc1cb368e645c506129c8b271d776adcc7216ac445997f6d9b90a20bb21847.png",
+    "ab4f7d6ca1961656790bdd90103e602e8037edb3298104469410b9c200025d9f.png",
+    "09ef43e312deb0f3a09a5c2a6d0d27921546442154655c9e0d23f0807c7569e7.png",
+}
 PLAN = json.loads(Path(__file__).with_name("map-sets.json").read_text())
 SHADES = (".shade.png", ".shade-noc.png", ".shade-szlak-noc.png")
 
@@ -138,9 +152,9 @@ class Store:
                     ContentMD5=base64.b64encode(checksum).decode())
         if isinstance(data, Path):
             with data.open("rb") as f:
-                self.s3.put_object(Body=f, **opts)
+                return self.s3.put_object(Body=f, **opts)['ETag']
         else:
-            self.s3.put_object(Body=data, **opts)
+            return self.s3.put_object(Body=data, **opts)['ETag']
 
     def exists(self, key, size):
         obj = self.get(key, head=True)
@@ -152,13 +166,128 @@ class Store:
     def budget(self):
         used = sum(o["Size"] for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET)
                    for o in page.get("Contents", []))
-        return 8_000_000_000 - used - 1_000_000
+        return LIMIT - used - RESERVE
+
+    def delete(self, key):
+        require(re.fullmatch(r"[a-f0-9]{64}\.(pmtiles|png)", key) and key not in PINNED, "Protected key")
+        self.s3.delete_object(Bucket=BUCKET, Key=key)
 
 
 def keys(spec):
     yield spec["archive"]["sha256"] + ".pmtiles", spec["archive"]["size"]
     for item in spec["shades"].values():
         yield item["sha256"] + ".png", item["size"]
+
+
+@contextmanager
+def writer(store):
+    # All CLI mutations share a conditional lock. A crashed writer needs operator review.
+    previous = store.get(LOCK)
+    if previous:
+        require(json.loads(previous["Body"].read())["busy"] is False, "R2 map writer is locked")
+    token = uuid.uuid4().hex
+    etag = store.put(LOCK, encode(dict(busy=True, token=token)), "application/json",
+                     previous["ETag"] if previous else None)
+    try:
+        yield
+    finally:
+        store.put(LOCK, encode(dict(busy=False, token=token)), "application/json", etag)
+
+
+def revision_key(rev):
+    require(re.fullmatch("[0-9a-f]{24}", rev), "Invalid revision")
+    return ROOT + "revisions/" + rev + ".json"
+
+
+def snapshot(store, rev):
+    obj = store.get(revision_key(rev))
+    require(obj, "Missing snapshot " + rev)
+    data = json.loads(obj["Body"].read())
+    require(data["schemaVersion"] == 1 and data["revision"] == rev and
+            hashlib.sha256(encode(data["regions"])).hexdigest()[:24] == rev, "Snapshot mismatch")
+    return data
+
+
+def objects(regions):
+    return {key: size for region in regions for key, size in keys(region)}
+
+
+def verify(store, regions):
+    for name, size in objects(regions).items():
+        require(store.exists(name, size), "Missing immutable object: " + name)
+
+
+def history(old, revision, now):
+    if not old:
+        return []
+    keep = {e["revision"]: e["until"] for e in old.get("retained", [])}
+    if old.get("previous"):
+        keep[old["previous"]] = now + GRACE_MS
+    keep.pop(old["revision"], None)
+    keep.pop(revision, None)
+    require(len(keep) <= 256, "Run --prune before publishing more revisions")
+    return [dict(revision=k, until=v) for k, v in sorted(keep.items())]
+
+
+def switch(store, original, old, target):
+    index = dict(target)
+    if old:
+        index["previous"] = old["revision"]
+        index["retained"] = history(old, target["revision"], int(time.time()*1000))
+    body = encode(index)
+    require(len(body) <= 262144, "Oversized index")
+    etag = store.put(CURRENT, body, "application/json", original["ETag"] if original else None)
+    try:
+        require(store.get(CURRENT)["Body"].read() == body, "Index read-back failed")
+    except Exception:
+        if old and etag:
+            # Never undo somebody else's newer write.
+            store.put(CURRENT, encode(old), "application/json", etag)
+        raise
+    print("Published DEV maps", target["revision"])
+
+
+def rollback(store, expected):
+    original = store.get(CURRENT)
+    old = json.loads(original["Body"].read())
+    require(old["revision"] == expected and old.get("previous"), "Unexpected live version or no predecessor")
+    target = snapshot(store, old["previous"])
+    verify(store, target["regions"])
+    switch(store, original, old, target)
+
+
+def prune(store, apply=False):
+    # Only snapshots explicitly retired by this publisher can nominate files.
+    original = store.get(CURRENT)
+    if not original:
+        return 0
+    data = json.loads(original["Body"].read())
+    require(snapshot(store, data["revision"])["regions"] == data["regions"], "Unexpected current index")
+    protected = set(PINNED)
+    for rev in {data["revision"], data.get("previous", data["revision"])}:
+        regions = snapshot(store, rev)["regions"]
+        verify(store, regions)
+        protected.update(objects(regions))
+    now = int(time.time()*1000)
+    candidates, retained = {}, []
+    for record in data.get("retained", []):
+        files = objects(snapshot(store, record["revision"])["regions"])
+        require(type(record["until"]) is int and record["until"] > 0, "Invalid retirement time")
+        if record["until"] > now:
+            protected.update(files)
+            retained.append(record)
+        else:
+            candidates.update(files)
+    obsolete = sorted(candidates.keys() - protected)
+    total = sum(candidates[k] for k in obsolete if store.exists(k, candidates[k]))
+    print("Expired unique assets:", len(obsolete), "reclaimable bytes:", total)
+    if apply and retained != data.get("retained", []):
+        require(store.get(CURRENT, head=True)["ETag"] == original["ETag"], "Index changed")
+        for key in obsolete:
+            store.delete(key)
+        data["retained"] = retained
+        store.put(CURRENT, encode(data), "application/json", original["ETag"])
+    return total
 
 
 def publish(store, read=catalog, fetch=download, plan=PLAN):
@@ -170,44 +299,68 @@ def publish(store, read=catalog, fetch=download, plan=PLAN):
     require(set(prior) <= set(entries), "Unexpected region removal")
     for key, spec in prior.items():
         require(entries[key]["built"] >= spec["built"], key + ": refusing older build")
-    left = store.budget()
-    regions = []
-    for key, item in sorted(entries.items()):
-        fingerprint = hashlib.sha256(encode(item)).hexdigest()
-        spec = prior.get(key, {})
-        if spec.get("fingerprint") != fingerprint or not all(store.exists(k, n) for k,n in keys(spec)):
-            with tempfile.TemporaryDirectory() as tmp:
-                folder = Path(tmp)
-                fetch(folder, sorted(item["files"]))
-                spec, assets = convert(folder, item)
-                spec["fingerprint"] = fingerprint
-                for name, data in assets.items():
-                    size = data.stat().st_size
-                    if not store.exists(name, size):
-                        left -= size
-                        require(left >= 0, "DEV map budget 8 GB reached. Review retained revisions.")
-                        store.put(name, data, "image/png" if name.endswith(".png") else "application/octet-stream")
-                        require(store.exists(name, size), name + ": upload missing")
-        regions.append(spec)
-        print(key, spec["tileCount"], spec["archive"]["size"], flush=True)
-    require(encode(read()) == encode(entries), "Release changed during mirroring")
-    revision = hashlib.sha256(encode(regions)).hexdigest()[:24]
-    if old and old["revision"] == revision:
-        print("Already published", revision)
-        return
-    index = dict(schemaVersion=1, revision=revision, regions=regions)
-    body = encode(index)
-    require(len(body) <= 262144, "Oversized index")
-    key = ROOT + "revisions/" + revision + ".json"
-    if not store.get(key, head=True):
-        store.put(key, body, "application/json")
-    require(store.get(key)["Body"].read() == body, "Invalid revision")
-    if old:
-        index["previous"] = old["revision"]
-    store.put(CURRENT, encode(index), "application/json", original["ETag"] if original else None)
-    require(store.get(CURRENT)["Body"].read() == encode(index), "Index read-back failed")
-    print("Published DEV maps", revision)
+    regions, pending = [], {}
+    with tempfile.TemporaryDirectory() as stage:
+        for key, item in sorted(entries.items()):
+            fingerprint = hashlib.sha256(encode(item)).hexdigest()
+            spec = prior.get(key, {})
+            if spec.get("fingerprint") != fingerprint or not all(store.exists(k, n) for k,n in keys(spec)):
+                with tempfile.TemporaryDirectory(dir=stage) as tmp:
+                    folder = Path(tmp)
+                    fetch(folder, sorted(item["files"]))
+                    spec, assets = convert(folder, item)
+                    spec["fingerprint"] = fingerprint
+                    for name, data in assets.items():
+                        if name not in pending and not store.exists(name, data.stat().st_size):
+                            pending[name] = data.replace(Path(stage) / name)
+            regions.append(spec)
+            print(key, spec["tileCount"], spec["archive"]["size"], flush=True)
+        require(encode(read()) == encode(entries), "Release changed during mirroring")
+        revision = hashlib.sha256(encode(regions)).hexdigest()[:24]
+        index = dict(schemaVersion=1, revision=revision, regions=regions)
+        body = encode(index)
+        require(len(body) <= 262144, "Oversized index")
+        if old:
+            require(snapshot(store, old["revision"])["regions"] == old["regions"], "Invalid live index")
+        needed = sum(p.stat().st_size for p in pending.values())
+        left = store.budget()
+        peak = LIMIT - left + needed
+        print("DEV maps projected bytes including reserve:", peak, "new:", needed)
+        for threshold in (8, 12):
+            if peak >= threshold * 10**9:
+                print(f"::warning::DEV maps projected usage reaches {threshold} GB")
+        require(needed <= left, "DEV map budget 15 GB exceeded. Run --audit before --prune.")
+        for name, data in pending.items():
+            store.put(name, data, "image/png" if name.endswith(".png") else "application/octet-stream")
+        verify(store, regions)
+        if old and old["revision"] == revision:
+            print("Already published", revision)
+            return
+        if old:
+            verify(store, old["regions"])
+        require(encode(read()) == encode(entries), "Release changed during upload")
+        key = revision_key(revision)
+        if not store.get(key, head=True):
+            store.put(key, body, "application/json")
+        require(store.get(key)["Body"].read() == body, "Invalid revision")
+        switch(store, original, old, index)
 
 
 if __name__ == "__main__":
-    publish(Store())
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--audit", action="store_true")
+    mode.add_argument("--prune", action="store_true")
+    mode.add_argument("--rollback", metavar="EXPECTED_CURRENT")
+    args = parser.parse_args()
+    store = Store()
+    if args.audit:
+        prune(store)
+    else:
+        with writer(store):
+            if args.rollback:
+                rollback(store, args.rollback)
+            elif args.prune:
+                prune(store, apply=True)
+            else:
+                publish(store)
