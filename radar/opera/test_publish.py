@@ -150,5 +150,51 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(frame["IfNoneMatch"], "*")
 
 
+class Arrival(unittest.TestCase):
+    def simulate(self, start, available, latency=0):
+        scan = dt.datetime(2026, 12, 18, 23, 55, tzinfo=dt.UTC)
+        elapsed = start
+        probes = []
+
+        def clock():
+            return scan + dt.timedelta(seconds=elapsed)
+
+        def advance(n):
+            nonlocal elapsed
+            self.assertGreaterEqual(n, 0)
+            elapsed += n
+
+        def listing(now):
+            probes.append(elapsed)
+            ready = elapsed >= available
+            advance(latency)
+            return {scan: ('dbzh', 'tag')} if ready else {}
+
+        with patch("builtins.print"):
+            data = p.await_scan(listing, clock, advance)
+        self.assertEqual(bool(data), probes[-1] >= available)
+        return probes
+
+    def test_on_time(self):
+        self.assertEqual(self.simulate(353, 260), [353])
+
+    def test_delayed_crosses_midnight(self):
+        self.assertEqual(self.simulate(350, 399), [350, 390, 450])
+
+    def test_bounded_outage(self):
+        self.assertEqual(self.simulate(244, 999), [260, 270, 285, 300, 330, 390, 450])
+        self.assertEqual(self.simulate(469, 999), [469])
+
+    def test_early_runner_and_slow_listing(self):
+        self.assertEqual(self.simulate(244, 266), [260, 270])
+        self.assertEqual(self.simulate(260, 288, 27), [260, 300])
+
+    def test_failed_listing_is_not_retried(self):
+        def fail(_):
+            raise OSError("ORD unavailable")
+        with self.assertRaises(OSError):
+            p.await_scan(fail, lambda: dt.datetime(2026, 1, 1, tzinfo=dt.UTC), lambda _: None)
+
+
 if __name__ == "__main__":
     unittest.main()
