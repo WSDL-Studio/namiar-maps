@@ -36,6 +36,14 @@ on:
         description: "The sea with its steps of depth (the coast is not in the OSM extracts as an area)"
         type: boolean
         default: true
+      neighbours:
+        description: 'Geofabrik extracts in europe/ whose strip along the border is added, e.g. "hungary austria germany/sachsen" (empty = none)'
+        required: false
+        default: ""
+      strip_km:
+        description: "Width of that strip past the border, km"
+        required: true
+        default: "10"
 
 permissions:
   contents: read
@@ -136,6 +144,33 @@ jobs:
         with:
           pattern: osm-*
           merge-multiple: true
+      - name: Outlines of the extracts
+        env:
+          COUNTRIES: ${{ inputs.countries }}
+        run: |
+          mkdir -p polys
+          for c in $COUNTRIES; do
+            curl -sSfL --retry 3 -o "polys/$c.poly" "https://download.geofabrik.de/europe/$c.poly" ||
+              curl -sSfL --retry 3 -o "polys/$c.poly" "https://download.openstreetmap.fr/polygons/europe/${c//-/_}.poly"
+          done
+      - name: Strip of the neighbouring countries
+        if: ${{ inputs.neighbours != '' }}
+        env:
+          NEIGHBOURS: ${{ inputs.neighbours }}
+          STRIP_KM: ${{ inputs.strip_km }}
+        run: |
+          # A map of country extracts ends at the border. Each neighbour's extract is cut to the built countries widened
+          # by STRIP_KM and merged with them below; the full neighbour file is deleted at once.
+          python3 -I planetiler/strip.py "$STRIP_KM" strip.geojson polys/*.poly | tee -a "$GITHUB_STEP_SUMMARY"
+          for n in $NEIGHBOURS; do
+            case "$n" in *[!a-z/-]*|/*|*/|*//*) echo "not a Geofabrik extract name: $n"; exit 1;; esac
+            out="strip-${n//\//-}.osm.pbf"
+            curl -sSfL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 100000 --speed-time 60 --max-time 3000 \
+              -o neighbour.osm.pbf "https://download.geofabrik.de/europe/$n-latest.osm.pbf"
+            osmium extract -p strip.geojson --strategy smart neighbour.osm.pbf -o "$out" --overwrite
+            echo "$n: $(( $(stat -c %s neighbour.osm.pbf) / 1048576 )) MB, its strip $(( $(stat -c %s "$out") / 1048576 )) MB" | tee -a "$GITHUB_STEP_SUMMARY"
+            rm -f neighbour.osm.pbf
+          done
       - name: OSM data, prepared as for the country maps
         env:
           COUNTRIES: ${{ inputs.countries }}
@@ -144,6 +179,7 @@ jobs:
           set -x
           mkdir -p stats; start=$(date +%s)
           files=(); for c in $COUNTRIES; do files+=("$c.osm.pbf"); done
+          for f in strip-*.osm.pbf; do [ -f "$f" ] && files+=("$f"); done
           ls -la "${files[@]}"
           # Extracts made at different times hold the same border objects in different versions: apply-changes keeps
           # the newest one (as maps.yml does for the mountain ranges).
@@ -185,15 +221,6 @@ jobs:
             prot-src.osm.pbf prot.osm.pbf bnodes.osm.pbf bways.osm.pbf water-src.osm.pbf water.osm.pbf
           ls -la slim.osm.pbf
           echo "data preparation: $(( ($(date +%s) - start) / 60 )) min, slim.osm.pbf $(( $(stat -c %s slim.osm.pbf) / 1048576 )) MB" > stats/prepare.txt
-      - name: Outlines of the extracts
-        env:
-          COUNTRIES: ${{ inputs.countries }}
-        run: |
-          mkdir -p polys
-          for c in $COUNTRIES; do
-            curl -sSfL --retry 3 -o "polys/$c.poly" "https://download.geofabrik.de/europe/$c.poly" ||
-              curl -sSfL --retry 3 -o "polys/$c.poly" "https://download.openstreetmap.fr/polygons/europe/${c//-/_}.poly"
-          done
       - name: Contours from the terrain model
         if: ${{ inputs.contours }}
         run: |
