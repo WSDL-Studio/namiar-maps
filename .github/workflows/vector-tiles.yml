@@ -70,8 +70,41 @@ jobs:
           echo "Sets to build: $ids" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "regions=$ids" >> "$GITHUB_OUTPUT"
 
+  # The sea is not in the map files (OSM has only the coastline). The world's water polygons are 0.9 GB, so one job
+  # fetches them, keeps what touches the catalogue's area and hands it to every set's job with the elevation tiles for
+  # the steps of depth (tools/mapa-proba/sea.py in the app repository).
+  sea:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: WSDL-Studio/namiar
+          ref: ${{ inputs.app_ref }}
+          token: ${{ secrets.NAMIAR_APP_READ }}
+          persist-credentials: false
+          sparse-checkout: tools/mapa-proba
+      - name: Tools (pyshp, shapely, numpy, Pillow, contourpy)
+        run: |
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y -qq -o Acquire::Retries=3 python3-pyshp python3-shapely python3-numpy python3-pil python3-contourpy unzip
+      - name: Water polygons and depth for the catalogue's area
+        run: |
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o "$RUNNER_TEMP/maps.json" "$CATALOGUE_BASE/maps.json"
+          BOX=$(python3 -I tools/mapa-proba/regiony.py "$RUNNER_TEMP/maps.json" --bounds)
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 20 -o "$RUNNER_TEMP/water.zip" https://osmdata.openstreetmap.de/download/water-polygons-split-4326.zip
+          unzip -q -j "$RUNNER_TEMP/water.zip" -d "$RUNNER_TEMP/water"
+          python3 -I tools/mapa-proba/sea.py --extract "$RUNNER_TEMP/water" "$BOX" "$RUNNER_TEMP/sea" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I tools/mapa-proba/sea.py --fetch-depth "$BOX" "$RUNNER_TEMP/sea/depth" | tee -a "$GITHUB_STEP_SUMMARY"
+          du -sh "$RUNNER_TEMP/sea"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sea
+          path: ${{ runner.temp }}/sea
+          retention-days: 1
+
   build:
-    needs: plan
+    needs: [plan, sea]
     runs-on: ubuntu-latest
     # A country is one long job (the limit of a hosted runner is 6 h).
     timeout-minutes: 330
@@ -100,11 +133,15 @@ jobs:
         with:
           # Caches of a public repository are readable by forks' pull requests: the private build is not cached.
           cache-disabled: true
-      - name: Tools (tippecanoe, shapely, numpy, Pillow)
+      - name: Tools (tippecanoe, shapely, numpy, Pillow, pyshp, contourpy)
         run: |
           sudo apt-get update -qq -o Acquire::Retries=3
-          sudo apt-get install -y -qq -o Acquire::Retries=3 tippecanoe python3-shapely python3-numpy python3-pil unzip
+          sudo apt-get install -y -qq -o Acquire::Retries=3 tippecanoe python3-shapely python3-numpy python3-pil python3-pyshp python3-contourpy unzip
           tippecanoe --version
+      - uses: actions/download-artifact@v4
+        with:
+          name: sea
+          path: ${{ runner.temp }}/sea
       - name: Build ${{ matrix.region }}
         env:
           REGION: ${{ matrix.region }}
@@ -118,6 +155,8 @@ jobs:
           # Disk use is sampled every minute: the export of a country is the biggest unknown.
           ( peak=0; while sleep 60; do d=$(du -sm "$RUNNER_TEMP/vt" 2>/dev/null | cut -f1); d=${d:-0}
               if [ "$d" -gt "$peak" ]; then peak=$d; echo "work dir peak: $peak MB" > "$STATS_DIR/disk-peak.txt"; fi; done ) &
+          # The sea of the job above: sets without a coast get nothing from it.
+          export SEA="$RUNNER_TEMP/sea" SEA_DEPTH="$RUNNER_TEMP/sea/depth"
           tools/mapa-proba/region.sh "$REGION" "$RUNNER_TEMP/vt" "$RUNNER_TEMP/vt-out"
           ls -la "$RUNNER_TEMP/vt-out"
       - name: Measurements of ${{ matrix.region }}
