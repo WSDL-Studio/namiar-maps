@@ -1,0 +1,41 @@
+name: EUMETSAT lightning DEV
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lightning-li-dev
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'WSDL-Studio/namiar-maps' && github.ref == 'refs/heads/main' && vars.LI_DEV == 'true'
+    runs-on: ubuntu-latest
+    environment: eumetsat-dev
+    timeout-minutes: 7
+    defaults:
+      run:
+        working-directory: radar/lightning
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install decoder and official EUMETSAT v2 client
+        run: python -m pip install --only-binary=:all: -r requirements.txt boto3==1.45.1 eumdac==4.0.0
+      - name: Check archive and publication safeguards
+        run: python -m unittest -v test_decode test_publish_li
+      - name: Publish regional preview and verify R2
+        env:
+          LI_DEV: ${{ vars.LI_DEV }}
+          EUMDAC_HOME: ${{ runner.temp }}/eumdac-li
+          EUMDAC_USER: ${{ secrets.EUMDAC_USER }}
+          EUMDAC_PW: ${{ secrets.EUMDAC_PW }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+        run: python publish_li.py
