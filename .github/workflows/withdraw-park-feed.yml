@@ -1,0 +1,30 @@
+name: Withdraw backed-up park feed
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/withdraw-park-feed.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  withdraw:
+    if: github.repository == 'WSDL-Studio/namiar-maps' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Withdraw only the verified park feed from the shared release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api=repos/WSDL-Studio/namiar-maps/releases
+          release=$(gh api "$api/tags/latest")
+          test "$(jq -r .id <<< "$release")" = 444008651
+          check() {
+            jq -e --arg name "$1" --argjson id "$2" --arg sha "sha256:$3" \
+              '.assets | any(.name == $name and .id == $id and .digest == $sha)' <<< "$release" >/dev/null
+          }
+          check safety.json 904529286 17b2c817c06191e84ed793787f96f26c67bbe2fb4d1511b885eb6270ec013f5d
+          gh api --method DELETE "$api/assets/904529286" --silent
+          gh api "$api/tags/latest" | jq -e '(.assets | any(.name=="closures.tsv")) and (.assets | all(.name != "safety.json"))' >/dev/null

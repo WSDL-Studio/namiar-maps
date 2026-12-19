@@ -1,19 +1,8 @@
-name: Bezpieczeństwo (co 2 godziny)
-
-# Co 2 godziny: komunikaty parków narodowych → safety.json w wydaniu „latest” (kilkaset bajtów). Aplikacja sprawdza je
-# co 2 h przy otwartej aplikacji albo prowadzeniu i co 6 h w tle (2.12: nagłe zamknięcie po lawinie nie może czekać doby).
-# Zamknięcia szlaków z OSM: watcher closures-watch.yml (co 3 h) → poi-data w namiar. Repozytorium publiczne – minuty bez limitu.
+name: OSM trail closures
 on:
   workflow_dispatch:
   schedule:
     - cron: "17 */2 * * *"
-  push:
-    # Tylko main: push z gałęzi roboczej publikował do produkcyjnego wydania „latest” (audyt A3).
-    branches: [main]
-    paths:
-      - "tools/safety.py"
-      - "sources.json"
-      - ".github/workflows/safety.yml"
 
 permissions:
   contents: write
@@ -24,25 +13,17 @@ concurrency:
 
 jobs:
   check:
+    if: github.repository == 'WSDL-Studio/namiar-maps' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - name: Sprawdzenie źródeł
-        run: python3 tools/safety.py
-      # Starsze wersje aplikacji czytają latest/closures.tsv – podajemy im ten sam plik, co nowym (z wydania poi-data,
-      # wyciąg OSM), zamiast budować drugi z Overpass. Brak pliku w poi-data → w „latest” zostaje poprzedni.
-      - name: Zamknięcia z wydania poi-data (jedno źródło)
+      - name: Mirror only OSM closures for legacy clients
         env:
+          GH_REPO: WSDL-Studio/namiar-maps
           GH_TOKEN: ${{ github.token }}
-        run: gh release download poi-data -p closures.tsv --clobber || echo "brak closures.tsv w poi-data – zostaje poprzedni"
-      - name: Publikacja w wydaniu „latest”
-        uses: ./.github/actions/release-upload
-        with:
-          tag: latest
-          title: "Mapy offline MudNav"
-          notes: "Mapy Mapsforge z OpenStreetMap dla aplikacji MudNav. Dane © współtwórcy OpenStreetMap, licencja ODbL."
-          mark-latest: "true"
-          # closures.tsv bywa pusty (brak zamknięć) – wtedy zostaje poprzedni plik w wydaniu.
-          files: safety.json closures.tsv
-          skip-empty: "true"
+        run: |
+          set -euo pipefail
+          gh release download poi-data -p closures.tsv
+          if [[ -s closures.tsv ]]; then
+            gh release upload latest closures.tsv --clobber
+          fi
