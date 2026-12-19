@@ -15,11 +15,11 @@ Czas: ISO 8601 z przesunięciem strefy (`2026-11-27T20:00:00+01:00`). Współrz�
 |---|---|---|---|---|---|
 | Kafel grafu tras MNWT | 1 | `<N4900E01950>.mnwt`, `walk-tiles-<przebieg>` | `tools/walktiles.py: encode_tile` | `core/walk/WalkTile.kt: read` | `fixtures/N4900E01950.mnwt`, `N4950E01950.mnwt` |
 | Katalog kafli | (bez pola) | `walk-tiles.json`, `walk-tiles` | `tools/walktiles.py: catalog` | `app/data/WalkTiles.kt: Catalog` | `fixtures/walk-tiles.json` |
-| Komunikaty lawinowe | 1 | `conditions.json`, prywatne R2 | `tools/conditions.py: bulletin, entry, main` | `core/avalanche/AvalancheZones.kt: ConditionsFile.parseResult` | `fixtures/conditions.json` |
-| Granice regionów | 1 | `avalanche-regions.json`, prywatne R2 | `tools/conditions.py: regions` | `core/avalanche/AvalancheZones.kt: RegionShapes.parse` | – (dane EAWS) |
+| Komunikaty lawinowe | 1 | `conditions.json`, tylko testy poza repozytorium | `tools/conditions.py: bulletin, entry, main` | `core/avalanche/AvalancheZones.kt: ConditionsFile.parseResult` | `fixtures/conditions.json` |
+| Granice regionów | 1 | `avalanche-regions.json`, tylko testy poza repozytorium | `tools/conditions.py: regions` | `core/avalanche/AvalancheZones.kt: RegionShapes.parse` | – (dane EAWS) |
 | Granice powiatów | 1 | `powiaty.json`, `conditions` | `tools/powiaty.py` | `RegionShapes.parse` (ostrzeżenia IMGW) | `tools/tests/test_powiaty.py` |
-| Bezpieczeństwo | (bez pola) | `safety.json`, `latest` | `tools/safety.py: main` | `core/safety/SafetyFeed.kt: parse` | – |
-| Zamknięcia szlaków | (bez pola) | `closures.tsv`, `latest` | `tools/safety.py: closures` | `core/closures/Closures.kt: ClosureDataset.read` | `fixtures/closures.tsv` |
+| Bezpieczeństwo | (bez pola) | `safety.json`, tylko testy poza repozytorium | `tools/safety.py: main` | `core/safety/SafetyFeed.kt: parse` | – |
+| Zamknięcia szlaków | (bez pola) | `closures.tsv`, `latest` | `poi-data` (kopia w `latest`) | `core/closures/Closures.kt: ClosureDataset.read` | `fixtures/closures.tsv` |
 | Opisy z Wikipedii | 1 (`# namiar-wiki 1`) | `wiki.tsv.gz`, `wiki-texts` | `tools/wiki_texts.py: write` | `core/poi/WikiTexts.kt: parse` | – (test `test_wiki_texts.py`) |
 | Katalog map | (bez pola) | `maps.json`, `latest` | `tools/manifest.py: main` | `core/maps/MapCatalog.kt: parse` | – |
 | Komentarz „MudNav” w mapie | – | `*.map`, `maps-<przebieg>` + `latest` | `maps.yml` (osmosis `comment=`) | `app/map/OfflineMaps.kt: isMudNavMap` | – |
@@ -139,6 +139,8 @@ do 0,002° (ok. 150–220 m), współrzędne do 4 miejsc. Powiat chwilowo zepsut
 TERYT – aplikacja sprawdza nimi, czy ostrzeżenie dotyczy trasy. Danych IMGW w pliku nie ma.
 
 ## Bezpieczeństwo `safety.json`
+
+Format historyczny. Od 19.12.2026 wycofany z `latest`. Brak odpowiedzi albo kod 404 oznacza niedostępne dane. Do wydania trafiają nadal osobne zamknięcia szlaków z OSM.
 
 ```json
 {"generated": "2026-11-30T03:17Z",

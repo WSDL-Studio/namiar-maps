@@ -1,8 +1,9 @@
 # mudnav-maps – dane dla aplikacji Namiar (MudNav)
 
 Potok danych aplikacji Namiar (nawigacja górska offline, repozytorium `mudnavprod`): mapy offline, kafle grafu tras,
-komunikaty lawinowe, codzienny checker bezpieczeństwa, trasy wzorcowe i strona odbiorcy namiaru. Wszystko buduje
-GitHub Actions z danych OpenStreetMap i publicznych źródeł; aplikacja pobiera publiczne wyniki z wydań tego repozytorium. Dane lawinowe są wyłącznie do prywatnych testów.
+zamknięcia szlaków z OpenStreetMap, trasy wzorcowe i strona odbiorcy namiaru. Aplikacja pobiera publiczne wyniki z wydań tego repozytorium.
+
+**Dane oczekujące na zgodę wydawcy pozostają poza tym repozytorium.** Dotyczy to także Actions, artefaktów, historii uruchomień, podsumowań i wszystkich zasobników osiągalnych z kluczy w repozytorium. Do testów kontraktu służą stałe przykłady. Nie ponawiaj historycznych przebiegów sprzed zmiany z 19.12.2026.
 
 **Formaty plików i ich odpowiedniki w aplikacji: [FORMATS.md](FORMATS.md)** (zasada: zmiana formatu = podniesienie wersji
 po obu stronach + nowy plik wzorcowy).
@@ -14,11 +15,11 @@ po obu stronach + nowy plik wzorcowy).
 | Mapy offline Mapsforge: pasma górskie (małe pliki) i kraje – Polska w trzech pasach (południe, środek, północ), Czechy, Słowacja; paczki wysokości do cieniowania | `maps.yml` → `publish.yml` | 1. dnia miesiąca w nocy, po zmianie `regions.json`/narzędzi na `main`, ręcznie | `maps-<przebieg>` (niezmienne adresy, sprzątane po 7 dniach) + `latest` | `*.map`, `*.dem.zip`, katalog `maps.json` |
 | Kafle grafu dróg pieszych dla silnika tras (0,5°, PL/CZ/SK) | `walktiles.yml` | co tydzień (wtorek), ręcznie | `walk-tiles-<przebieg>` (sprzątane po 14 dniach, dwa najnowsze zostają) + katalog w `walk-tiles` | `*.mnwt`, `walk-tiles.json` |
 | Kafle wektorowe regionów dla nowej mapy (MapLibre, próba) | `vector-tiles.yml` | tylko ręcznie (`regions`: identyfikatory z `maps.json` albo stref „styk-…”, `ranges` = wszystkie pasma ze strefami wspólnymi, `countries` = kraje; plan zestawów liczy `tools/mapa-proba/regiony.py` w repozytorium aplikacji) | `vector-tiles` | `<region>.mbtiles`, `<region>.shade.png`, `<region>.shade-noc.png`, `region-<region>.json`, katalog `vector-tiles.json`. Budowa korzysta z kodu prywatnego repozytorium aplikacji – wymaga sekretu `NAMIAR_APP_READ` (token „Contents: Read-only” do `WSDL-Studio/namiar`) |
-| Komunikaty lawinowe i granice regionów | `conditions.yml` | co 15 minut w sezonie (listopad–maj UTC), także ręcznie z main | prywatne R2, brak publicznego wydania | `conditions.json`, `avalanche-regions.json` |
+| Kontrola nazw plików w wydaniach | `conditions.yml` | wywołanie z harmonogramu w sezonie lub ręcznie z main | brak zapisu | wyłącznie odczyt metadanych |
 | Radar opadów IMGW (kompozyt POLCOMP, natężenie opadu co 5 min, ostatnie 3 h) jako klatki z wartościami do kolorowania w telefonie | `weather-radar.yml` | co godzinę (17. minuta UTC), ręcznie | `weather-radar` | `weather-radar.json`, `radar-<czas>.png` |
 | Prognoza IMGW COSMO 2,8 km dla punktów siatki w pasmach górskich (temperatura, porywy, wiatr, opad, chmury, 48 h) | `cosmo.yml` | ręcznie | `weather-cosmo` | `cosmo-forecast.bin.gz` |
 | Granice powiatów z OSM (do dopasowania ostrzeżeń IMGW do trasy; bez danych IMGW) | `powiaty.yml` | 5. dnia miesiąca, ręcznie | `conditions` | `powiaty.json` |
-| Komunikaty parków oraz kopia zamknięć szlaków, bez danych lawinowych | `safety.yml` | co 2 godziny | `latest` | `safety.json`, `closures.tsv` |
+| Kopia zamknięć szlaków z OSM | `safety.yml` | co 2 godziny | `latest` | `closures.tsv` |
 | Baza obiektów (szczyty, schroniska, drogowskazy…) – lustro z prywatnego repozytorium aplikacji | `poi-data.yml` w `mudnavprod` | codziennie w nocy | `poi-data` | `pois.tsv.gz`, `trails.tsv.gz`, `poi-data.json` |
 | Opisy z Wikipedii w 4 językach (pl, sk, cs, en): artykuł w danym języku albo tłumaczenie maszynowe Argos Translate (offline, z pamięcią tłumaczeń) | `wiki-texts.yml` | co tydzień (wtorek, po poi-data), ręcznie | `wiki-texts` | `wiki.tsv.gz`, `wiki-texts.json` |
 | Trasy wzorcowe BRoutera do porównania z silnikiem tras | `reference.yml` | po zmianie `routing-reference.json`, ręcznie | `routing` | `brouter-reference.zip` |
@@ -46,7 +47,7 @@ funkcje i stałe formatów w `tools/common.py`. Uruchamiamy z katalogu repozytor
 | `cosmo.py` | prognoza IMGW COSMO 2,8 km (GRIB) → punkty siatki w pasmach górskich z `maps.json`: temperatura, porywy, wiatr, opad, chmury; `cosmo-forecast.bin.gz` (workflow „COSMO forecast”, wydanie `weather-cosmo`) |
 | `conditions.py` | komunikaty lawinowe (CAAML) → `conditions.json`, granice regionów → `avalanche-regions.json` |
 | `border_snap.py` | granice regionów dociągnięte do granicy państwa z OSM (wołane przez `conditions.py`; pole `border` w `avalanche-regions.json`) |
-| `safety.py` | `safety.json` + `closures.tsv` |
+| `safety.py` | format komunikatów parków do testów poza Actions |
 | `brouter_ref.py`, `hazards_probe.py` | trasy wzorcowe z brouter.de; podgląd znaczników ubezpieczeń |
 
 Akcje złożone w `.github/actions/`: `osm-download` (wyciąg Geofabrik jako artefakt, pobierany raz na przebieg),
@@ -77,5 +78,5 @@ po zbudowaniu, nie czekając na kraje. Każda mapa ma komentarz „MudNav” –
 
 Dane © współtwórcy OpenStreetMap, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) – mapy, kafle grafu
 i zamknięcia są bazą pochodną OSM i podlegają tej samej licencji. Wysokości: SRTM (Terrain Tiles na AWS). Granice
-regionów lawinowych: EAWS, CC0. Komunikaty lawinowe pozostają prywatne do czasu uzgodnienia zasad z wydawcami.
+regionów lawinowych: EAWS, CC0. Komunikaty lawinowe i parkowe pozostają poza dystrybucją do czasu uzgodnienia zasad z wydawcami.
 Nie publikuj ich jako załączników, artefaktów, w logach ani w podsumowaniach zadań. Radar opadów: dane publiczne IMGW-PIB (przetworzone), z formułą źródła w `weather-radar.json`.
