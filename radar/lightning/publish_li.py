@@ -60,7 +60,8 @@ def select(items, now):
 
 def discover(clock=time.time, get=catalog, sleep=time.sleep):
     target = int(clock() // 600) * 600
-    for delay in (0, 30, 60):
+    # Check at start and after 30, 60 and 90 seconds, only while waiting for the current cycle.
+    for delay in (0, 30, 30, 30):
         if delay:
             sleep(delay)
         try:

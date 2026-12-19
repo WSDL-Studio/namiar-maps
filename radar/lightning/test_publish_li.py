@@ -55,9 +55,20 @@ class Publish(unittest.TestCase):
         items = iter([[partial], [], [ITEM]])
         waits = []
         self.assertEqual(p.discover(lambda: NOW, lambda: next(items), waits.append), self.cycle)
-        self.assertEqual(waits, [30, 60])
+        self.assertEqual(waits, [30, 30])
+        waits.clear()
         with self.assertRaises(RuntimeError):
             p.discover(lambda: NOW, lambda: [], waits.append)
+        self.assertEqual(waits, [30, 30, 30])
+
+    def test_ready_or_rate_limited_never_sleeps(self):
+        waits = []
+        self.assertEqual(p.discover(lambda: NOW, lambda: [ITEM], waits.append), self.cycle)
+        def limited():
+            raise p.HTTPError(p.CATALOG, 429, "slow down", {}, None)
+        with self.assertRaisesRegex(RuntimeError, "rate limited"):
+            p.discover(lambda: NOW, limited, waits.append)
+        self.assertEqual(waits, [])
 
     def test_source_mismatch_and_old(self):
         self.assertIsNone(p.select([ITEM], END+901))
