@@ -166,7 +166,15 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/vt-stats"
           du -sm "$RUNNER_TEMP/vt" 2>/dev/null | cut -f1 | sed 's/^/work dir at the end: /; s/$/ MB/' >> "$RUNNER_TEMP/vt-stats/$REGION.time.txt" || true
-          { echo "### $REGION"; echo '```'; cat "$RUNNER_TEMP"/vt-stats/disk-peak.txt 2>/dev/null; cat "$RUNNER_TEMP"/vt-stats/*.time.txt 2>/dev/null; cat "$RUNNER_TEMP"/vt-stats/*.levels.json 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Short builds can finish before the first 60 s disk sample.
+          {
+            echo "### $REGION"
+            echo '```'
+            for report in "$RUNNER_TEMP/vt-stats/disk-peak.txt" "$RUNNER_TEMP/vt-stats/$REGION.time.txt" "$RUNNER_TEMP/vt-stats/$REGION.levels.json"; do
+              if [ -f "$report" ]; then cat "$report"; fi
+            done
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ always() }}
         with:
