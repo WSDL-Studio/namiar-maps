@@ -1,7 +1,7 @@
-name: Publikacja map
+name: Publish offline maps
 
-# Wrzuca zbudowane mapy (artefakty) do wydania „latest” i aktualizuje maps.json.
-# Wywoływana z „Mapy offline” (najpierw pasma, potem całość) albo ręcznie z numerem przebiegu.
+# Upload map artifacts to the latest release and refresh maps.json.
+# Build offline maps calls this workflow for ranges first, then all maps. A manual run requires a run ID.
 on:
   workflow_call:
     inputs:
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Numer przebiegu „Mapy offline” z gotowymi artefaktami"
+        description: "Run ID of a completed Build offline maps run with artifacts"
         required: true
       pattern:
         default: "maps-*"
@@ -32,7 +32,7 @@ jobs:
           merge-multiple: true
           run-id: ${{ inputs.run_id || github.run_id }}
           github-token: ${{ github.token }}
-      - name: Katalog maps.json
+      - name: Build the maps.json catalog
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -42,35 +42,35 @@ jobs:
           gh release download latest -p maps.json -O old.json 2>/dev/null || true
           python3 tools/manifest.py maps maps.json old.json \
             "https://github.com/${{ github.repository }}/releases/download/$TAG" && cat maps.json
-      - name: Data wydania
+      - name: Determine the release date
         id: d
         run: echo "today=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-      - name: Wydanie wersji (niezmienne adresy plików)
+      - name: Publish a version with stable download URLs
         uses: ./.github/actions/release-upload
         with:
           tag: ${{ env.TAG }}
-          title: "Mapy ${{ steps.d.outputs.today }} (${{ env.TAG }})"
-          notes: "Jedna wersja map offline – pobieranie rozpoczęte z tej wersji dokończy się mimo nowszych map. Usuwana po 7 dniach, gdy nikt już jej nie używa. Dane © współtwórcy OpenStreetMap, ODbL."
+          title: "Maps ${{ steps.d.outputs.today }} (${{ env.TAG }})"
+          notes: "Versioned offline maps let you finish downloads after a newer release is published. Unreferenced releases are eligible for removal after seven days from publication. Data © OpenStreetMap contributors, ODbL."
           files: maps/*.map maps/*.map.gz maps/*.dem.zip
-      - name: Wydanie „latest”
-        # Pliki także w „latest” – dla starszych wersji aplikacji (bez adresów wersji w katalogu).
+      - name: Update the latest release
+        # Keep files in the latest release for older clients that lack versioned URLs.
         uses: ./.github/actions/release-upload
         with:
           tag: latest
-          title: "Mapy offline MudNav"
-          notes: "Mapy Mapsforge z OpenStreetMap dla aplikacji MudNav. Dane © współtwórcy OpenStreetMap, licencja ODbL."
+          title: "MudNav offline maps"
+          notes: "Mapsforge maps for MudNav based on OpenStreetMap. Data © OpenStreetMap contributors, ODbL."
           mark-latest: "true"
           files: maps/*.map maps/*.map.gz maps/*.dem.zip maps.json
-      - name: Sprzątanie starych wersji
+      - name: Clean up old releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Wersja zostaje, dopóki katalog ją wskazuje, i jeszcze 7 dni potem (na dokończenie pobierań).
+          # Keep referenced versions and any releases created in the last seven days.
           cutoff=$(date -u -d '7 days ago' +%s)
           gh release list --limit 100 --json tagName,createdAt -q '.[] | "\(.tagName) \(.createdAt)"' | while read -r tag created; do
             case "$tag" in maps-*) ;; *) continue ;; esac
             grep -q "/download/$tag/" maps.json && continue
             [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ] || continue
-            echo "Usuwam $tag"
+            echo "Removing $tag"
             gh release delete "$tag" --cleanup-tag -y || true
           done
