@@ -1,6 +1,6 @@
 name: Granice powiatów (do ostrzeżeń IMGW)
 
-# Granice powiatów z OpenStreetMap (ODbL) → powiaty.json w wydaniu „conditions” (obok avalanche-regions.json).
+# Granice powiatów z OpenStreetMap (ODbL) → powiaty.json w wydaniu „conditions”.
 # Aplikacja dopasowuje nimi ostrzeżenia meteorologiczne IMGW-PIB (lista kodów TERYT powiatów) do trasy. Plik nie zawiera
 # danych IMGW – ostrzeżenia telefon pobiera sam (decyzja 8.12: do potwierdzenia statusu „danych o wysokiej wartości”
 # nie przekazujemy danych IMGW dalej). Granice zmieniają się rzadko: raz w miesiącu albo ręcznie.
@@ -49,6 +49,6 @@ jobs:
         uses: ./.github/actions/release-upload
         with:
           tag: conditions
-          title: "Warunki (komunikaty)"
-          notes: "conditions.json dla aplikacji MudNav – nadpisywany przy każdym komunikacie."
+          title: "Granice powiatów"
+          notes: "powiaty.json do dopasowania ostrzeżeń IMGW."
           files: powiaty.json

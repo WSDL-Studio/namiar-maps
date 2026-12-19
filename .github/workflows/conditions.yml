@@ -1,63 +1,38 @@
-name: Warunki (komunikat lawinowy dla aplikacji)
+name: Private avalanche refresh
 
-# Pliki conditions.json (komunikaty, kilka KB – aplikacja pobiera przy każdym uruchomieniu) i avalanche-regions.json
-# (granice regionów EAWS, CC0) w wydaniu „conditions”.
-# Ręcznie: pole „manual” (komunikat do testów, format w tools/conditions.py) i „region”.
-# W sezonie (listopad–maj UTC) Cloudflare wywołuje workflow_dispatch co 15 minut.
-# Ręczne wywołania pozostają dostępne również poza sezonem.
 on:
   workflow_dispatch:
-    inputs:
-      manual:
-        description: "Komunikat (JSON, patrz tools/conditions.py)"
-        required: false
-      region:
-        description: "Region EAWS dla komunikatu ręcznego (PL-12 = TOPR, SK-01…, PL-01…)"
-        required: false
-        default: "PL-12"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/conditions.yml"
+      - "tools/private_conditions.py"
 
 permissions:
-  contents: write
+  contents: read
 
-# Dwa przebiegi naraz (ręczny + godzinowy) nadpisywałyby sobie pliki w wydaniu – czekają w kolejce, żaden nie jest ucinany.
 concurrency:
   group: conditions
   cancel-in-progress: false
 
 jobs:
-  publish:
+  refresh:
+    if: github.repository == 'WSDL-Studio/namiar-maps' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Poprzednie granice regionów
-        # Zapas na awarię regions.avalanches.org: kraj, którego nie uda się pobrać, zostaje z poprzedniego pliku
-        # (tools/conditions.py --keep-regions). Brak poprzedniego pliku (pierwszy przebieg) nie jest błędem.
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release download conditions -p avalanche-regions.json -O prev-regions.json || true
-      - name: conditions.json
-        id: build
-        env:
-          MANUAL: ${{ inputs.manual }}
-          REGION: ${{ inputs.region }}
-        run: |
-          args=(--topr --slovakia --gopr --regions avalanche-regions.json --keep "https://github.com/${{ github.repository }}/releases/download/conditions/conditions.json")
-          [ -s prev-regions.json ] && args+=(--keep-regions prev-regions.json)
-          if [ -n "$MANUAL" ]; then args+=(--manual "$MANUAL" --region "${REGION:-PL-12}"); fi
-          # Kod wyjścia 1 = żadne źródło nie odpowiedziało; pliki i tak są zapisane i idą do wydania (krok niżej ma always()).
-          python3 tools/conditions.py "${args[@]}" conditions.json || echo "sources_failed=1" >> "$GITHUB_OUTPUT"
-          echo '```json' >> "$GITHUB_STEP_SUMMARY"; cat conditions.json >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - name: Wydanie „conditions”
-        if: hashFiles('conditions.json') != ''
-        uses: ./.github/actions/release-upload
         with:
-          tag: conditions
-          title: "Warunki (komunikaty)"
-          notes: "conditions.json dla aplikacji MudNav – nadpisywany przy każdym komunikacie."
-          files: conditions.json avalanche-regions.json
-      - name: Czerwony przebieg, gdy żadne źródło nie odpowiedziało
-        if: steps.build.outputs.sources_failed == '1'
-        run: |
-          echo "::error::Żadne źródło komunikatów (TOPR, HZS, GOPR) nie odpowiedziało – opublikowano to, co zostało z poprzedniego pliku."
-          exit 1
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install R2 client
+        run: >-
+          python -m pip install --only-binary=:all: boto3==1.45.1
+      - name: Refresh and verify private objects only
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: python tools/private_conditions.py
