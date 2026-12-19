@@ -90,6 +90,10 @@ public final class NamiarProfile implements Profile {
   private static final GeometryFactory GF = new GeometryFactory();
   /** Tile pixels (of 256) kept around a massif tile, as the other features of layer "w" keep theirs. */
   private static final double MASSIF_BUFFER_PX = 8;
+  /** Source name of the sea file, the tag of a depth line in it and the app zoom from which the theme drops those lines. */
+  private static final String SEA = "sea";
+  private static final String SEA_LINE = "mn_sea_line";
+  private static final int SEA_LINE_BELOW_ZOOM = 15;
   /** Bare rock areas seen while reading (each: app zoom it appears from, envelope in lon/lat, rings as lat/lon pairs). */
   private record Rock(int appear, Envelope bounds, double[][] rings) {}
   private final List<Rock> rocks = Collections.synchronizedList(new ArrayList<>());
@@ -199,6 +203,10 @@ public final class NamiarProfile implements Profile {
 
   @Override
   public void processFeature(SourceFeature sf, FeatureCollector features) {
+    if (SEA.equals(sf.getSource())) {
+      sea(sf, features);
+      return;
+    }
     try {
       relief(sf, features);
     } catch (GeometryException e) {
@@ -244,6 +252,22 @@ public final class NamiarProfile implements Profile {
       f.setZoomRange(first, maxZoom).setBufferPixels(16).setMinPixelSize(isArea ? 1 : 0.5).setPixelTolerance(0.25);
       shown.forEach(f::setAttr);
     }
+  }
+
+  // --- The sea (OSM has only the coastline) ---
+
+  /**
+   * The sea, its steps of depth and their lines from the file of the app repo's tools/mapa-proba/sea.py --geojson:
+   * each object carries its one tag as a property and goes to layer "w" as the same generator's tiles have it today.
+   * The lines stop where the theme stops drawing them.
+   */
+  private void sea(SourceFeature sf, FeatureCollector features) {
+    boolean line = sf.tags().containsKey(SEA_LINE);
+    int last = line ? lastTileBefore(SEA_LINE_BELOW_ZOOM) : maxZoom;
+    if (last < 0 || (line ? !sf.canBeLine() : !sf.canBePolygon())) return;
+    var f = line ? features.line("w") : features.polygon("w");
+    f.setZoomRange(0, last).setBufferPixels(16).setMinPixelSize(line ? 0.5 : 1).setPixelTolerance(0.25);
+    sf.tags().forEach(f::setAttr);
   }
 
   // --- Trails on their ways (map-reader's TrailOnPath, as on the old map) ---
@@ -694,8 +718,10 @@ public final class NamiarProfile implements Profile {
     pt.setProfile(profile);
     int i = 0;
     for (String src : a.getString("osm", "comma-separated OSM PBF files", "in.osm.pbf").split(",")) {
-      pt.addOsmSource("osm" + (i++), Path.of(src.trim()));
+      if (!src.isBlank()) pt.addOsmSource("osm" + (i++), Path.of(src.trim()));
     }
+    String sea = a.getString("sea", "sea, depth steps and their lines as GeoJSON (empty: no sea)", "");
+    if (!sea.isEmpty()) pt.addGeoJsonSource(SEA, Path.of(sea));
     pt.overwriteOutput(Path.of(a.getString("out", "output mbtiles/pmtiles", "out.mbtiles"))).run();
   }
 }
