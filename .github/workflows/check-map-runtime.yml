@@ -1,0 +1,60 @@
+name: Check isolated map generator
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        description: Published generator channel
+        default: main
+        required: true
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/check-map-runtime.yml'
+      - 'tools/fetch_map_runtime.py'
+      - '.github/workflows/vector-tiles.yml'
+      - '.github/workflows/planetiler-trial.yml'
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && github.repository == 'WSDL-Studio/namiar-maps'
+    runs-on: ubuntu-latest
+    environment: map-tools
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch verified map generator
+        id: runtime
+        env:
+          GH_TOKEN: ${{ secrets.MAP_TOOLS_READ }}
+          TOOL_REF: ${{ inputs.app_ref || 'main' }}
+        run: python3 -I tools/fetch_map_runtime.py
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Exercise packaged Tatra reader with public POI
+        run: |
+          set -euo pipefail
+          base=https://github.com/WSDL-Studio/namiar-maps/releases/download/latest
+          curl -fsSL --retry 4 -o maps.json "$base/maps.json"
+          python3 -I map-runtime/tools/mapa-proba/regiony.py maps.json --ids tatry
+          python3 -I tools/fetch_tile_pois.py map-runtime/app/src/main/assets/pois.tsv.gz
+          curl -fsSL --retry 4 -o tatry.map "$base/tatry.map"
+          java -Xmx2g -cp 'map-runtime/lib/*' pl.mudnav.tools.MapObjectExportKt tatry.map out - \
+            map-runtime/app/src/main/assets/pois.tsv.gz 19.95,49.225,20.00,49.26 14-15
+          test -s out/a14.geojsonl
+          test -s out/a15.geojsonl
+          sha256sum out/*.geojsonl
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Compile the real Planetiler profile without Gradle
+        run: |
+          curl -fsSL --retry 4 -o planetiler.jar https://github.com/onthegomap/planetiler/releases/download/v0.10.2/planetiler.jar
+          echo "f310bd0413e2e4512b27f4046d418664e8e1d3bf31603c2a70e23de06c167e4d  planetiler.jar" | sha256sum -c
+          javac -proc:none -d cls -cp 'planetiler.jar:map-runtime/lib/*' planetiler/NamiarProfile.java
