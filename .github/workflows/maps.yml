@@ -111,7 +111,11 @@ jobs:
           for r in json.load(open('regions.json', encoding='utf-8'))['ranges']:
               s, w, n, e = r['bbox']
               sub = f"{r['id']}.osm.pbf"
-              subprocess.run(['osmium', 'extract', '-b', f'{w},{s},{e},{n}', '--set-bounds', 'all.osm.pbf', '-o', sub, '--overwrite'], check=True)
+              # --strategy smart: whole multipolygon relations. The default (complete_ways) leaves a relation that
+              # reaches beyond the box without its outer ways there; the ring does not close and the map writer
+              # drops the area – a forest of 898 ways vanished from the edge of nizne-tatry (app repo,
+              # docs/architektura/ARCHITEKTURA_MAP.md 9.6). The writer still cuts the map to bbox below.
+              subprocess.run(['osmium', 'extract', '-b', f'{w},{s},{e},{n}', '--strategy', 'smart', '--set-bounds', 'all.osm.pbf', '-o', sub, '--overwrite'], check=True)
               # Graf dróg pieszych dla silnika tras jest osobno, w kaflach (walktiles.yml) – nie per pasmo.
               # Poziomice z danych wysokościowych + odchudzone kafle wysokości do cieniowania w aplikacji (out/<id>.dem.zip).
               # Gdyby dane wysokości były niedostępne, mapa buduje się bez poziomic.
