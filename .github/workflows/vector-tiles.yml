@@ -166,7 +166,14 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/vt-stats"
           du -sm "$RUNNER_TEMP/vt" 2>/dev/null | cut -f1 | sed 's/^/work dir at the end: /; s/$/ MB/' >> "$RUNNER_TEMP/vt-stats/$REGION.time.txt" || true
-          { echo "### $REGION"; echo '```'; cat "$RUNNER_TEMP"/vt-stats/disk-peak.txt 2>/dev/null; cat "$RUNNER_TEMP"/vt-stats/*.time.txt 2>/dev/null; cat "$RUNNER_TEMP"/vt-stats/*.levels.json 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # A missing file is not an error: a zone built in under a minute ends before the first disk sample is written.
+          {
+            echo "### $REGION"; echo '```'
+            cat "$RUNNER_TEMP"/vt-stats/disk-peak.txt 2>/dev/null || true
+            cat "$RUNNER_TEMP"/vt-stats/*.time.txt 2>/dev/null || true
+            cat "$RUNNER_TEMP"/vt-stats/*.levels.json 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ always() }}
         with:
