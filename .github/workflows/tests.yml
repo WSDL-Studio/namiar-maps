@@ -43,3 +43,16 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: -r requirements.txt
           python -m unittest -v test_pilot
+      - name: Validate LI workflow and run offline lightning tests without secrets
+        working-directory: radar/lightning
+        run: |
+          python -m pip install --only-binary=:all: -r requirements.txt PyYAML==6.0.5
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          path = Path("../../.github/workflows/lightning-dev.yml")
+          workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+          assert set(workflow["on"]) == {"workflow_dispatch"}
+          assert workflow["jobs"]["publish"]["environment"] == "eumetsat-dev"
+          PY
+          python -m unittest -v test_decode test_publish_li
