@@ -15,8 +15,8 @@ Czas: ISO 8601 z przesunięciem strefy (`2026-11-27T20:00:00+01:00`). Współrz�
 |---|---|---|---|---|---|
 | Kafel grafu tras MNWT | 1 | `<N4900E01950>.mnwt`, `walk-tiles-<przebieg>` | `tools/walktiles.py: encode_tile` | `core/walk/WalkTile.kt: read` | `fixtures/N4900E01950.mnwt`, `N4950E01950.mnwt` |
 | Katalog kafli | (bez pola) | `walk-tiles.json`, `walk-tiles` | `tools/walktiles.py: catalog` | `app/data/WalkTiles.kt: Catalog` | `fixtures/walk-tiles.json` |
-| Komunikaty lawinowe | 1 | `conditions.json`, `conditions` | `tools/conditions.py: bulletin, entry, main` | `core/avalanche/AvalancheZones.kt: ConditionsFile.parseResult` | `fixtures/conditions.json` |
-| Granice regionów | 1 | `avalanche-regions.json`, `conditions` | `tools/conditions.py: regions` | `core/avalanche/AvalancheZones.kt: RegionShapes.parse` | – (dane EAWS) |
+| Komunikaty lawinowe | 1 | `conditions.json`, prywatne R2 | `tools/conditions.py: bulletin, entry, main` | `core/avalanche/AvalancheZones.kt: ConditionsFile.parseResult` | `fixtures/conditions.json` |
+| Granice regionów | 1 | `avalanche-regions.json`, prywatne R2 | `tools/conditions.py: regions` | `core/avalanche/AvalancheZones.kt: RegionShapes.parse` | – (dane EAWS) |
 | Granice powiatów | 1 | `powiaty.json`, `conditions` | `tools/powiaty.py` | `RegionShapes.parse` (ostrzeżenia IMGW) | `tools/tests/test_powiaty.py` |
 | Bezpieczeństwo | (bez pola) | `safety.json`, `latest` | `tools/safety.py: main` | `core/safety/SafetyFeed.kt: parse` | – |
 | Zamknięcia szlaków | (bez pola) | `closures.tsv`, `latest` | `tools/safety.py: closures` | `core/closures/Closures.kt: ClosureDataset.read` | `fixtures/closures.tsv` |
@@ -84,6 +84,8 @@ się z `sizeBytes` i `sha256`; nazwa musi pasować do `^[NS]\d{4}[EW]\d{5}$`, ro
 Zmiana `generated` czyści pamięć podręczną kafli w telefonie. Wersje starsze niż 14 dni są usuwane (dwie najnowsze zostają).
 
 ## Komunikaty lawinowe `conditions.json`
+
+Od 19.12.2026 oba pliki lawinowe są prywatne. Nie pobieraj ich z GitHub Releases. Poniższe przykłady i wzorce są przeznaczone do testów formatu. Wydanie `conditions` zawiera wyłącznie `powiaty.json`.
 
 ```json
 {"version": 1, "generatedAt": "…", "sources": {"topr": "ok", "slovakia": "error: …", "regions:SK": "ok"},
