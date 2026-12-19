@@ -1,0 +1,33 @@
+name: Withdraw backed-up avalanche assets
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/withdraw-conditions.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  withdraw:
+    if: github.repository == 'WSDL-Studio/namiar-maps' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Withdraw only the two verified assets from the shared release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api=repos/WSDL-Studio/namiar-maps/releases
+          release=$(gh api "$api/tags/conditions")
+          test "$(jq -r .id <<< "$release")" = 460376334
+          check() {
+            jq -e --arg name "$1" --argjson id "$2" --arg sha "sha256:$3" \
+              '.assets | any(.name == $name and .id == $id and .digest == $sha)' <<< "$release" >/dev/null
+          }
+          check conditions.json 905149197 4e6d047e5429cec7ff3fb2ad26b501e596cd1f84c697d492f79c7432a19b155f
+          check avalanche-regions.json 905149200 26cedfca1077a5bf92e68fc3332f0f93c9c06248c7ccd2b26dcb4f9c28dd7115
+          gh api --method DELETE "$api/assets/905149197" --silent
+          gh api --method DELETE "$api/assets/905149200" --silent
+          gh api --method PATCH "$api/460376334" -f name='Granice powiatów' -f body='powiaty.json do dopasowania ostrzeżeń IMGW.' --silent
+          gh api "$api/460376334" | jq -e '(.assets | any(.name=="powiaty.json")) and (.assets | all(.name != "conditions.json" and .name != "avalanche-regions.json"))' >/dev/null

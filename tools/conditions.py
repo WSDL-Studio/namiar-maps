@@ -450,7 +450,7 @@ def main():
     out = {"version": 1, "generatedAt": now.isoformat(), "avalanche": current,
            "upcomingAvalanche": future, "sources": status}
     json.dump(out, open(a.out, "w"), ensure_ascii=False, indent=1)
-    print(json.dumps(out, ensure_ascii=False, indent=1)[:6000])
+    # Never print bulletin data to a CI log.
     if attempted and failed == attempted and not a.manual:
         # Plik jest zapisany (komunikaty z --keep), ale przebieg ma być czerwony – do tej pory wszystkie źródła mogły
         # milczeć tygodniami, a akcja była zielona.
