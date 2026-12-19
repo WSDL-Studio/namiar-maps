@@ -2,8 +2,8 @@
 
 Pyta Overpass tylko o tagi dróg szlaków z zakazem wejścia (access/foot, także :conditional) w pasmach z regions.json –
 bez geometrii, kilka KB na pasmo. Odcisk (id drogi + tagi zakazu) porównuje z poprzednim przebiegiem
-(closures-watch.json w wydaniu „latest”). Gdy coś się zmieniło, uruchamia akcję poi-data w namiar (sekret
-NAMIAR_APP_DISPATCH), która buduje closures.tsv z wyciągu OSM – jedno źródło zamknięć dla aplikacji, zawsze te same reguły.
+(closures-watch.json w wydaniu „latest”). Pole dispatched zawiera czasy zgłoszeń do odczytu przez prywatny odbiornik.
+Budowę potwierdza dopiero aktualizacja wydania poi-data.
 
 Ochrona minut prywatnego namiar: najwyżej jedno uruchomienie na COOLDOWN_H i MAX_PER_WEEK w tygodniu; zmiana
 w czasie przerwy czeka („pending”) i idzie przy pierwszej okazji. Tygodniowa budowa poi-data nowsza niż zmiana kasuje
@@ -166,7 +166,7 @@ def main():
     version, has_closures = poi_manifest()
     go, reason, new_state = decide(state, ranges_now, now, version, has_closures)
     json.dump(new_state, open(STATE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    log("decyzja:", "URUCHOM poi-data" if go else "bez budowy", "–", reason or "bez zmian")
+    log("decyzja:", "ZGŁOŚ aktualizację poi-data" if go else "bez budowy", "–", reason or "bez zmian")
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as f:

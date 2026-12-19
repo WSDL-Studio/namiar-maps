@@ -1,12 +1,7 @@
 name: Watcher zamknięć szlaków (co 3 godziny)
 
-# Co 3 h pyta Overpass o zakazy wejścia na drogach szlaków w pasmach z regions.json (same tagi, kilka KB). Gdy coś się
-# zmieniło od poprzedniego przebiegu, uruchamia akcję poi-data w namiar – ta buduje closures.tsv z wyciągu OSM
-# (jedno źródło zamknięć). Telefony pobierają nowy plik także przez dane komórkowe (ok. 275 KB).
-# Ochrona minut prywatnego namiar: najwyżej raz na 20 h i 4 razy w tygodniu (tools/closures_watch.py).
-#
-# Sekret NAMIAR_APP_DISPATCH: token GitHub (fine-grained) tylko do WSDL-Studio/namiar z uprawnieniem
-# „Actions: Read and write”. Stan watchera: closures-watch.json w wydaniu „latest”.
+# Co 3 h zapisuje stan Overpass w wydaniu latest. Prywatny odbiorca sam sprawdza
+# żądania w polu dispatched. Nie wysyłamy poleceń do innych repozytoriów.
 on:
   workflow_dispatch:
   schedule:
@@ -26,29 +21,22 @@ concurrency:
 
 jobs:
   watch:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Poprzedni stan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download latest -p closures-watch.json --clobber || echo "brak stanu – pierwszy przebieg"
+        run: |
+          gh release download latest -p closures-watch.json --clobber
+          python3 -c 'import json; assert isinstance(json.load(open("closures-watch.json"))["ranges"], dict)'
       - name: Sprawdzenie zamknięć
         id: watch
         run: python3 tools/closures_watch.py
-      - name: Uruchomienie poi-data w namiar
-        if: steps.watch.outputs.dispatch == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.NAMIAR_APP_DISPATCH }}
-          REASON: ${{ steps.watch.outputs.reason }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::Brak sekretu NAMIAR_APP_DISPATCH – zmiana zamknięć nie trafi do telefonów przed tygodniową budową ($REASON)"
-            exit 1
-          fi
-          gh api -X POST repos/WSDL-Studio/namiar/actions/workflows/poi-data.yml/dispatches -f ref=main
-          echo "Uruchomiono poi-data: $REASON" >> "$GITHUB_STEP_SUMMARY"
       - name: Zapis stanu
         uses: ./.github/actions/release-upload
         with:
