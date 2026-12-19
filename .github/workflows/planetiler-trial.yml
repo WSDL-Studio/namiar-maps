@@ -34,6 +34,10 @@ on:
         description: "Contour lines from the terrain model"
         type: boolean
         default: true
+      sea:
+        description: "The sea with its steps of depth (the coast is not in the OSM extracts as an area)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -108,6 +112,7 @@ jobs:
             map-reader
             tools-data
             gradle
+            tools/mapa-proba
       - name: Disk space
         run: |
           # Tools of the hosted image this job never uses: about 30 GB more room for the OSM data and Planetiler's files.
@@ -198,18 +203,20 @@ jobs:
             prot-src.osm.pbf prot.osm.pbf bnodes.osm.pbf bways.osm.pbf water-src.osm.pbf water.osm.pbf
           ls -la slim.osm.pbf
           echo "data preparation: $(( ($(date +%s) - start) / 60 )) min, slim.osm.pbf $(( $(stat -c %s slim.osm.pbf) / 1048576 )) MB" > stats/prepare.txt
-      - name: Contours from the terrain model
-        if: ${{ inputs.contours }}
+      - name: Outlines of the extracts
         env:
           COUNTRIES: ${{ inputs.countries }}
         run: |
-          set -o pipefail
-          start=$(date +%s)
           mkdir -p polys
           for c in $COUNTRIES; do
             curl -sSfL --retry 3 -o "polys/$c.poly" "https://download.geofabrik.de/europe/$c.poly" ||
               curl -sSfL --retry 3 -o "polys/$c.poly" "https://download.openstreetmap.fr/polygons/europe/${c//-/_}.poly"
           done
+      - name: Contours from the terrain model
+        if: ${{ inputs.contours }}
+        run: |
+          set -o pipefail
+          start=$(date +%s)
           python3 -I planetiler/contours_cells.py --tools tools --poly polys/*.poly --above-id "$(cat stats/osm-maxid.txt)" \
             --jobs "$(nproc)" --work contours-work --out contours.osm.pbf 2>&1 | grep -v "^poziomice:" | tee stats/contours-log.txt
           osmium merge slim.osm.pbf contours.osm.pbf -o slim-ct.osm.pbf --overwrite
@@ -217,6 +224,21 @@ jobs:
           echo "contours: $(( ($(date +%s) - start) / 60 )) min, contours.osm.pbf $(( $(stat -c %s contours.osm.pbf) / 1048576 )) MB, heights $(du -sh dem-cache | cut -f1)" > stats/contours.txt
           rm -rf contours-work contours.osm.pbf dem-cache
           ls -la slim.osm.pbf
+      # OSM has the coast as a line only. The sea comes from the world's water polygons, cut to the box of the extracts
+      # and given steps of depth by the app's own tool, so it looks as in today's tiles (tools/mapa-proba/sea.py).
+      - name: The sea
+        if: ${{ inputs.sea }}
+        run: |
+          set -o pipefail
+          start=$(date +%s)
+          python3 -m pip install -q pyshp shapely numpy Pillow contourpy
+          BOX=$(python3 -I planetiler/poly_box.py polys/*.poly)
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 20 -o water.zip https://osmdata.openstreetmap.de/download/water-polygons-split-4326.zip
+          unzip -q -j water.zip -d water && rm water.zip
+          python3 -I app-repo/tools/mapa-proba/sea.py --fetch-depth "$BOX" sea-depth
+          SEA_DEPTH=sea-depth python3 -I app-repo/tools/mapa-proba/sea.py --geojson water "$BOX" sea.geojson
+          echo "sea: $(( ($(date +%s) - start) / 60 )) min, box $BOX, sea.geojson $(( $(stat -c %s sea.geojson) / 1048576 )) MB" | tee stats/sea.txt
+          rm -rf water sea-depth
       - name: Planetiler
         env:
           MAXZOOM: ${{ inputs.maxzoom }}
@@ -232,7 +254,7 @@ jobs:
           ( peak=0; while sleep 30; do d=$(du -sm pt-tmp 2>/dev/null | cut -f1); d=${d:-0}
               if [ "$d" -gt "$peak" ]; then peak=$d; echo "temporary files peak: $peak MB" > stats/disk-peak.txt; fi; done ) &
           /usr/bin/time -v -o stats/planetiler-time.txt java -Xmx10g -cp "planetiler.jar:cls:$JARS" namiar.tiles.NamiarProfile \
-            --osm=slim.osm.pbf --tag_mapping=tag-mapping.xml --dem=dem --deepest_app_zoom="$DEEPEST" \
+            --osm=slim.osm.pbf $([ -f sea.geojson ] && echo --sea=sea.geojson) --tag_mapping=tag-mapping.xml --dem=dem --deepest_app_zoom="$DEEPEST" \
             --theme=app-repo/app/src/main/assets/mudnav-theme/mudnav.xml \
             --pois=pois.tsv.gz --cities=app-repo/app/src/main/assets/cities.tsv \
             --out=trial.mbtiles --minzoom=8 --maxzoom="$MAXZOOM" --tmpdir=pt-tmp 2>&1 | grep -v "^\s*$" | tail -80
