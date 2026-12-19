@@ -161,7 +161,7 @@ def page_level(entry):
         return None
     plain = re.sub(r"<[^>]+>", " ", html.unescape(text))
     plain = re.sub(r"\s+", " ", plain)
-    log(entry["source"], "fragment:", plain[:600])
+
     m = re.findall(r"(?:stopie[ńn]|stopnia)\D{0,40}?([1-5])\b", plain, re.I) or re.findall(r"\blaw0?([1-5])\b", text, re.I)
     levels = set(int(x) for x in m)
     w = re.search(r"określono jako:?\s*(bardzo wysokie|wysokie|znaczne|umiarkowane|niskie)", plain, re.I)
@@ -401,7 +401,7 @@ def main():
     except Exception as ex:
         log("komunikaty – pomijam:", ex)
     json.dump(result, open("safety.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    log(json.dumps(result, ensure_ascii=False)[:3000])
+    log("liczba komunikatów:", len(result["announcements"]))
     return 0
 
 if __name__ == "__main__":

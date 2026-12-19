@@ -69,13 +69,25 @@ class PrivateConditions(unittest.TestCase):
             pc.refresh(self.store, self.build)
         self.assertEqual(len(self.store.writes), 2)
 
-    def test_no_publication_or_summary(self):
-        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/conditions.yml").read_text(encoding="utf-8")
-        for forbidden in ("contents: write", "GITHUB_STEP_SUMMARY", "release-upload", "upload-artifact",
-                          "gh release", "inputs.manual", "/releases/download/"):
-            self.assertNotIn(forbidden, workflow)
-        self.assertIn("contents: read", workflow)
-        self.assertIn("python tools/private_conditions.py", workflow)
+    def test_no_private_builders_in_actions(self):
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        for path in workflows.glob("*.yml"):
+            workflow = path.read_text(encoding="utf-8")
+            for builder in ("conditions.py", "safety.py", "private_conditions.py"):
+                self.assertNotRegex(workflow, rf"(?m)^\s*(?:run:\s*)?python[\d.]*\s+tools/{builder}", path)
+        for name in ("conditions", "safety"):
+            workflow = (workflows / f"{name}.yml").read_text(encoding="utf-8")
+            for forbidden in ("secrets.", "R2_", "GITHUB_STEP_SUMMARY", "upload-artifact",
+                              "tools/", "checkout@", "release-upload"):
+                self.assertNotIn(forbidden, workflow)
+        check = (workflows / "conditions.yml").read_text(encoding="utf-8")
+        self.assertIn("contents: read", check)
+        self.assertNotIn("write", check)
+        for asset in ("conditions.json", "avalanche-regions.json", "safety.json"):
+            self.assertIn(asset, check)
+        osm = (workflows / "safety.yml").read_text(encoding="utf-8")
+        self.assertIn("gh release upload latest closures.tsv --clobber", osm)
+        self.assertNotIn(".json", osm)
 
 
 if __name__ == "__main__":
