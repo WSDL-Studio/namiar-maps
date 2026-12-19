@@ -49,6 +49,20 @@ jobs:
           test -s out/a14.geojsonl
           test -s out/a15.geojsonl
           sha256sum out/*.geojsonl
+      - name: Build a small Tatra window without publishing
+        run: |
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y -qq -o Acquire::Retries=3 tippecanoe python3-shapely python3-numpy python3-pil
+          COUNTRY=1 MAPA=tatry.map BOX=19.95,49.225,20.00,49.26 SHADE=- \
+            map-runtime/tools/mapa-proba/buduj.sh "$RUNNER_TEMP/window" "$PWD"
+          python3 -I - "$RUNNER_TEMP/window/tiles2/tatry.mbtiles" <<'PY'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              result = db.execute("select count(*), max(zoom_level) from tiles where length(tile_data)>0").fetchone()
+              print("Nonempty tiles and max zoom", result)
+              if not result[0] or result[1] != 14:
+                  raise SystemExit("Missing Tatra tiles")
+          PY
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
