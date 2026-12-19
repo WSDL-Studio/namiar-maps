@@ -1,15 +1,15 @@
-"""Watcher zamknięć szlaków (co 3 h w GitHub Actions, repozytorium publiczne – minuty bez limitu).
+"""Check trail access restrictions in Overpass every three hours.
 
-Pyta Overpass tylko o tagi dróg szlaków z zakazem wejścia (access/foot, także :conditional) w pasmach z regions.json –
-bez geometrii, kilka KB na pasmo. Odcisk (id drogi + tagi zakazu) porównuje z poprzednim przebiegiem
-(closures-watch.json w wydaniu „latest”). Pole dispatched zawiera czasy zgłoszeń do odczytu przez prywatny odbiornik.
-Budowę potwierdza dopiero aktualizacja wydania poi-data.
+For each mountain range in regions.json, compare way IDs and access tags with
+the snapshot in the latest release. Keep the previous snapshot for any range
+that Overpass fails to return.
 
-Ochrona minut prywatnego namiar: najwyżej jedno uruchomienie na COOLDOWN_H i MAX_PER_WEEK w tygodniu; zmiana
-w czasie przerwy czeka („pending”) i idzie przy pierwszej okazji. Tygodniowa budowa poi-data nowsza niż zmiana kasuje
-oczekiwanie. Pasmo, którego Overpass nie oddał, zachowuje poprzedni odcisk – awaria Overpass nie jest „zmianą”.
+The private consumer reads request timestamps from dispatched in
+closures-watch.json. Only a newer poi-data release confirms a rebuild.
+COOLDOWN_H and MAX_PER_WEEK limit requests. Changes that arrive during the
+cooldown remain pending until the next eligible run or a newer build.
 
-Wyjście: closures-watch.json (nowy stan) i w $GITHUB_OUTPUT dispatch=true|false, reason=…
+Write the updated snapshot and report dispatch and reason via GITHUB_OUTPUT.
 """
 import datetime, json, os, sys, time, urllib.parse
 
@@ -25,14 +25,14 @@ POI_MANIFEST = "https://github.com/WSDL-Studio/namiar-maps/releases/download/poi
 
 
 def relevant(t):
-    """Te same zakazy co tools/safety.py i ClosureRules w aplikacji (no/private albo warunek czasowy)."""
+    """Match access restrictions handled by tools/safety.py and ClosureRules."""
     if any(k.endswith(":conditional") for k in t if k.startswith(("access", "foot"))):
         return True
     return t.get("access") in CLOSED or t.get("foot") in CLOSED
 
 
 def entries(elements):
-    """Odcisk pasma: posortowane „w<id> klucz=wartość|…” dla dróg z zakazem. Geometria i nazwa nie mają znaczenia."""
+    """Return sorted way IDs and restriction tags, ignoring names and geometry."""
     out = set()
     for el in elements:
         if el.get("type") != "way":
@@ -45,7 +45,7 @@ def entries(elements):
 
 
 def diff(prev, cur):
-    """(dodane, usunięte) wpisy – zmiana tagów drogi to jedno i drugie."""
+    """Return added and removed entries. A tag change appears in both lists."""
     p, c = set(prev), set(cur)
     return sorted(c - p), sorted(p - c)
 
@@ -62,10 +62,10 @@ def fmt(t):
 
 
 def decide(state, ranges_now, now, poi_version, poi_has_closures):
-    """
-    Czysta decyzja (testowana): state – poprzedni stan albo None; ranges_now – {pasmo: wpisy albo None (Overpass nie
-    oddał)}; poi_version – wersja ostatniej budowy poi-data (czas UTC); poi_has_closures – czy wydanie ma closures.tsv.
-    Zwraca (dispatch, powód, nowy stan).
+    """Return the rebuild decision, reason and updated state without side effects.
+
+    An unavailable range has a value of None in ranges_now. poi_version is
+    the UTC build time and poi_has_closures indicates whether closures.tsv exists.
     """
     first = state is None
     state = dict(state or {})
@@ -73,7 +73,7 @@ def decide(state, ranges_now, now, poi_version, poi_has_closures):
     ranges = {}
     changes = []
     for rid, cur in ranges_now.items():
-        if cur is None:  # awaria Overpass – zostaje poprzedni odcisk
+        if cur is None:  # Keep the last snapshot if Overpass fails.
             if rid in prev_ranges:
                 ranges[rid] = prev_ranges[rid]
             continue
@@ -88,7 +88,7 @@ def decide(state, ranges_now, now, poi_version, poi_has_closures):
     pending = parse_time(state.get("pending_since"))
     built = parse_time(poi_version)
     if pending and built and built >= pending:
-        pending = None  # zwykła budowa po zmianie już ją objęła
+        pending = None  # A newer build already covers the change.
     reason = ""
     if changes and not first:
         pending = pending or now
@@ -129,7 +129,7 @@ out tags;"""
             try:
                 return json.loads(http_get(ep, timeout=180, ua=UA, data=urllib.parse.urlencode({"data": q}).encode()).decode("utf-8"))
             except Exception as ex:
-                log("overpass", ep, "próba", attempt + 1, "błąd:", ex)
+                log("overpass", ep, "attempt", attempt + 1, "error:", ex)
                 time.sleep(10)
         time.sleep(30)
     return None
@@ -140,8 +140,8 @@ def poi_manifest():
         m = json.loads(http_get(POI_MANIFEST, timeout=60, ua=UA).decode("utf-8"))
         return m.get("version"), "closures.tsv" in m.get("files", {})
     except Exception as ex:
-        log("brak opisu poi-data:", ex)
-        return None, True  # bez opisu nie zgadujemy – brak pliku nie jest powodem do budowy
+        log("Could not load the poi-data manifest:", ex)
+        return None, True  # A failed lookup does not prove that the file is missing.
 
 
 def main():
@@ -152,21 +152,21 @@ def main():
         try:
             state = json.load(open(STATE, encoding="utf-8"))
         except ValueError as ex:
-            log("stan nieczytelny – zaczynam od nowa:", ex)
+            log("Unreadable snapshot, starting over:", ex)
     now = datetime.datetime.now(datetime.timezone.utc).replace(second=0, microsecond=0)
     ranges_now = {}
     for r in cfg["ranges"]:
         data = overpass(src["overpass"], r["bbox"])
         ranges_now[r["id"]] = None if data is None else entries(data.get("elements", []))
-        log(r["id"], "zakazy:", "brak odpowiedzi" if data is None else len(ranges_now[r["id"]]))
+        log(r["id"], "restrictions:", "no response" if data is None else len(ranges_now[r["id"]]))
         time.sleep(5)
     if all(v is None for v in ranges_now.values()) and state is None:
-        log("Overpass niedostępny i brak stanu – nic nie robię")
+        log("Overpass is unavailable and there is no previous snapshot. Stopping.")
         return 1
     version, has_closures = poi_manifest()
     go, reason, new_state = decide(state, ranges_now, now, version, has_closures)
     json.dump(new_state, open(STATE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    log("decyzja:", "ZGŁOŚ aktualizację poi-data" if go else "bez budowy", "–", reason or "bez zmian")
+    log("Decision:", "request a poi-data rebuild" if go else "skip rebuild", "–", reason or "no changes")
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as f:

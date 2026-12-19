@@ -1,7 +1,7 @@
-name: Watcher zamknięć szlaków (co 3 godziny)
+name: Check trail closures every 3 hours
 
-# Co 3 h zapisuje stan Overpass w wydaniu latest. Prywatny odbiorca sam sprawdza
-# żądania w polu dispatched. Nie wysyłamy poleceń do innych repozytoriów.
+# Save the Overpass snapshot in the latest release. The private consumer reads
+# request timestamps from dispatched. This job never triggers another repository.
 on:
   workflow_dispatch:
   schedule:
@@ -28,18 +28,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Poprzedni stan
+      - name: Download and validate the previous snapshot
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download latest -p closures-watch.json --clobber
           python3 -c 'import json; assert isinstance(json.load(open("closures-watch.json"))["ranges"], dict)'
-      - name: Sprawdzenie zamknięć
+      - name: Check trail closures
         id: watch
         run: python3 tools/closures_watch.py
-      - name: Zapis stanu
+      - name: Upload the updated snapshot
         uses: ./.github/actions/release-upload
         with:
           tag: latest
-          title: "Mapy offline MudNav"
+          title: "MudNav offline maps"
           files: closures-watch.json
