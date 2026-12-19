@@ -1,6 +1,6 @@
-name: Testy narzędzi
+name: Test map tools
 
-# Przy każdym pushu i PR: testy Pythona (formaty, wzorce) i test strony namiaru (Node). Repozytorium publiczne – bez limitu minut.
+# Run tool and website tests on pull requests and on pushes matching the paths below.
 on:
   push:
     paths: ["tools/**", "docs/namiar/**", ".github/workflows/tests.yml"]
@@ -18,14 +18,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Testy Pythona (bez zależności binarnych)
+      - name: Run Python tests without binary dependencies
         run: |
           set -e
           for t in tools/tests/test_*.py; do echo "== $t"; python3 "$t"; done
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Test strony namiaru
+      - name: Test the Namiar website
         run: node tools/tests/test_namiar_page.js
 
   radar-pilot:
