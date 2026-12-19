@@ -1,0 +1,131 @@
+name: Retire archived bulletin runs
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/retire-bulletin-runs.yml"]
+permissions:
+  actions: write
+jobs:
+  retire:
+    if: github.repository == 'WSDL-Studio/namiar-maps' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Remove only pre-migration bulletin runs backed up by the owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api=repos/WSDL-Studio/namiar-maps/actions
+          cat > targets <<'IDS'
+          45972138410
+          45974253520
+          45974495016
+          45978863059
+          46053190809
+          46096013198
+          46135865151
+          46178741162
+          46207640824
+          46244518664
+          46292423921
+          46328761508
+          46395289468
+          46536812190
+          46688677247
+          46897113913
+          47153377402
+          47304315821
+          47394069827
+          47458705980
+          47502943079
+          47551849608
+          47586518255
+          47624349200
+          47677869822
+          47716196881
+          47780671660
+          47939639553
+          48018151042
+          48155023769
+          48239511327
+          48407204852
+          48517914190
+          48706974804
+          48874595745
+          48945125026
+          48967389338
+          49059192238
+          49143650764
+          49240057560
+          49469866590
+          49691664071
+          49797398929
+          49888753703
+          49913276374
+          49959906381
+          50026449841
+          50103805849
+          50159804300
+          50194993620
+          50242164061
+          50310191958
+          50366319713
+          50389939368
+          50392425058
+          50394869631
+          50397289716
+          50399755974
+          50402076759
+          50404346150
+          50406513605
+          50408713179
+          50410778935
+          50412794719
+          50414705316
+          50416657763
+          50418547828
+          50420409487
+          50422181496
+          50423969619
+          50425653285
+          50427293798
+          50428834841
+          50430454309
+          50432012820
+          50433525275
+          50434971480
+          50436494585
+          50437973387
+          50439404524
+          50440765560
+          50442220337
+          50443631531
+          50445021887
+          50446377167
+          50447823435
+          50449193553
+          50450558109
+          50451863620
+          50453272881
+          50454681664
+          50456062574
+          50457371865
+          50458769732
+          50460118519
+          50461462293
+          50462771955
+          50464178941
+          50465552100
+          50466924352
+          IDS
+          gh api --paginate "$api/workflows/432551271/runs?per_page=100" --jq '.workflow_runs[] | select(.workflow_id == 432551271 and .status == "completed" and .run_attempt == 1 and .created_at <= "2026-12-19T08:45:30Z" and .path == ".github/workflows/conditions.yml") | .id' > eligible
+          while read -r id; do
+            [[ "$id" =~ ^[0-9]{11}$ ]]
+            grep -Fxq "$id" eligible
+          done < targets
+          while read -r id; do
+            gh api --method DELETE "$api/runs/$id" --silent
+            sleep 1
+          done < targets
+          echo "Retired $(wc -l < targets) archived runs."
