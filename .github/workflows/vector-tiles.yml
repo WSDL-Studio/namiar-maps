@@ -1,13 +1,11 @@
 name: Vector tiles
 
 # Builds the MapLibre vector tiles of map regions and publishes them in the release "vector-tiles", where the app
-# downloads them from. The tiles come from the published map files and from the app's own code that draws the current
-# map (WSDL-Studio/namiar, tools/mapa-proba/region.sh), so both maps show the same objects.
+# downloads them from. The region plan and all tile jobs share one verified runtime digest.
 # Trial builds (a country, a new tile layout) go to the release "vector-tiles-test", which the app never reads; each job
 # also records its time, peak memory, disk use and size per tile level (job summary and artifact "measurements-<id>").
 #
-# The build lives here, not in the app repository: Actions minutes of a public repository are free, and a region takes
-# tens of minutes. Use the private read token only with checkout. The POI release is public.
+# Load the generator with read access to a dedicated runtime repository. POIs are public.
 on:
   workflow_dispatch:
     inputs:
@@ -22,7 +20,7 @@ on:
         type: choice
         options: [vector-tiles-test, vector-tiles]
       app_ref:
-        description: "Branch or tag of WSDL-Studio/namiar to build with"
+        description: "Published generator channel (package the branch or tag first)"
         required: true
         default: "main"
 
@@ -38,19 +36,23 @@ env:
 
 jobs:
   plan:
+    environment: map-tools
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       regions: ${{ steps.pick.outputs.regions }}
+      digest: ${{ steps.runtime.outputs.digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: WSDL-Studio/namiar
-          ref: ${{ inputs.app_ref }}
-          token: ${{ secrets.NAMIAR_APP_READ }}
           persist-credentials: false
-          sparse-checkout: tools/mapa-proba
+      - name: Fetch verified map generator
+        id: runtime
+        env:
+          GH_TOKEN: ${{ secrets.MAP_TOOLS_READ }}
+          TOOL_REF: ${{ inputs.app_ref || 'main' }}
+        run: python3 -I tools/fetch_map_runtime.py
       - name: Pick regions
         id: pick
         env:
@@ -58,25 +60,31 @@ jobs:
         run: |
           curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o "$RUNNER_TEMP/maps.json" "$CATALOGUE_BASE/maps.json"
           # Unknown ids fail here; a range named alone comes with the shared zones it cuts out.
-          ids=$(python3 -I tools/mapa-proba/regiony.py "$RUNNER_TEMP/maps.json" --ids "$WANTED")
+          ids=$(python3 -I map-runtime/tools/mapa-proba/regiony.py "$RUNNER_TEMP/maps.json" --ids "$WANTED")
           echo "Sets to build: $ids" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "regions=$ids" >> "$GITHUB_OUTPUT"
 
   # The sea is not in the map files (OSM has only the coastline). The world's water polygons are 0.9 GB, so one job
   # fetches them, keeps what touches the catalogue's area and hands it to every set's job with the elevation tiles for
-  # the steps of depth (tools/mapa-proba/sea.py in the app repository).
+  # the steps of depth (map-runtime/tools/mapa-proba/sea.py in the runtime).
   sea:
+    needs: plan
+    environment: map-tools
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: WSDL-Studio/namiar
-          ref: ${{ inputs.app_ref }}
-          token: ${{ secrets.NAMIAR_APP_READ }}
           persist-credentials: false
-          sparse-checkout: tools/mapa-proba
+      - name: Fetch verified map generator
+        id: runtime
+        env:
+          GH_TOKEN: ${{ secrets.MAP_TOOLS_READ }}
+          RUNTIME_DIGEST: ${{ needs.plan.outputs.digest }}
+        run: |
+          test -n "$RUNTIME_DIGEST"
+          python3 -I tools/fetch_map_runtime.py
       - name: Tools (pyshp, shapely, numpy, Pillow, contourpy)
         run: |
           sudo apt-get update -qq -o Acquire::Retries=3
@@ -84,11 +92,11 @@ jobs:
       - name: Water polygons and depth for the catalogue's area
         run: |
           curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o "$RUNNER_TEMP/maps.json" "$CATALOGUE_BASE/maps.json"
-          BOX=$(python3 -I tools/mapa-proba/regiony.py "$RUNNER_TEMP/maps.json" --bounds)
+          BOX=$(python3 -I map-runtime/tools/mapa-proba/regiony.py "$RUNNER_TEMP/maps.json" --bounds)
           curl -sSfL --retry 5 --retry-all-errors --retry-delay 20 -o "$RUNNER_TEMP/water.zip" https://osmdata.openstreetmap.de/download/water-polygons-split-4326.zip
           unzip -q -j "$RUNNER_TEMP/water.zip" -d "$RUNNER_TEMP/water"
-          python3 -I tools/mapa-proba/sea.py --extract "$RUNNER_TEMP/water" "$BOX" "$RUNNER_TEMP/sea" | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 -I tools/mapa-proba/sea.py --fetch-depth "$BOX" "$RUNNER_TEMP/sea/depth" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I map-runtime/tools/mapa-proba/sea.py --extract "$RUNNER_TEMP/water" "$BOX" "$RUNNER_TEMP/sea" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I map-runtime/tools/mapa-proba/sea.py --fetch-depth "$BOX" "$RUNNER_TEMP/sea/depth" | tee -a "$GITHUB_STEP_SUMMARY"
           du -sh "$RUNNER_TEMP/sea"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -97,6 +105,7 @@ jobs:
           retention-days: 1
 
   build:
+    environment: map-tools
     permissions:
       contents: write
     needs: [plan, sea]
@@ -111,33 +120,21 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: WSDL-Studio/namiar
-          ref: ${{ inputs.app_ref }}
-          token: ${{ secrets.NAMIAR_APP_READ }}
           persist-credentials: false
-          sparse-checkout: |
-            app/src/main/assets/mudnav-theme
-            core
-            map-reader
-            tools-data
-            gradle
-            tools/mapa-proba
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          path: public-ci
-          sparse-checkout-cone-mode: false
-          sparse-checkout: /tools/fetch_tile_pois.py
-          persist-credentials: false
+      - name: Fetch verified map generator
+        id: runtime
+        env:
+          GH_TOKEN: ${{ secrets.MAP_TOOLS_READ }}
+          RUNTIME_DIGEST: ${{ needs.plan.outputs.digest }}
+        run: |
+          test -n "$RUNTIME_DIGEST"
+          python3 -I tools/fetch_map_runtime.py
       - name: Verify the public marker database
-        run: python3 -I public-ci/tools/fetch_tile_pois.py app/src/main/assets/pois.tsv.gz
+        run: python3 -I tools/fetch_tile_pois.py map-runtime/app/src/main/assets/pois.tsv.gz
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        with:
-          # Caches of a public repository are readable by forks' pull requests: the private build is not cached.
-          cache-disabled: true
       - name: Tools (tippecanoe, shapely, numpy, Pillow, pyshp, contourpy)
         run: |
           sudo apt-get update -qq -o Acquire::Retries=3
@@ -160,7 +157,7 @@ jobs:
               if [ "$d" -gt "$peak" ]; then peak=$d; echo "work dir peak: $peak MB" > "$STATS_DIR/disk-peak.txt"; fi; done ) &
           # The sea of the job above: sets without a coast get nothing from it.
           export SEA="$RUNNER_TEMP/sea" SEA_DEPTH="$RUNNER_TEMP/sea/depth"
-          tools/mapa-proba/region.sh "$REGION" "$RUNNER_TEMP/vt" "$RUNNER_TEMP/vt-out"
+          map-runtime/tools/mapa-proba/region.sh "$REGION" "$RUNNER_TEMP/vt" "$RUNNER_TEMP/vt-out"
           ls -la "$RUNNER_TEMP/vt-out"
       - name: Measurements of ${{ matrix.region }}
         if: ${{ always() }}

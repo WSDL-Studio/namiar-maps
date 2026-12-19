@@ -8,9 +8,7 @@ name: Planetiler trial
 # publishes small windows around borders and range edges to the release "vector-tiles-test", which the app never
 # reads, for side-by-side images with today's tiles. Nothing here touches the published maps.
 #
-# The app's theme (which tags the style draws, which ways are areas) and its map-reader module (rock relief: cliffs,
-# crags, boulders, massifs on bare rock) come from the private app repository: secret NAMIAR_APP_READ, as in
-# vector-tiles.yml. Massifs need terrain heights: the DEM of every mountain range in the map catalogue. Contour lines come
+# Use the private runtime for styles and relief. Massifs need terrain heights: the DEM of every mountain range in the map catalogue. Contour lines come
 # from the terrain model too (SRTM 1", tools/contours.py run per 1° cell by planetiler/contours_cells.py) over the area of
 # the extracts (their Geofabrik polygons). Which name the map shows where two collide (ranked cities, names next to the
 # app's markers) follows map-reader's label rules with the app's ranked cities (assets/cities.tsv) and its object
@@ -27,7 +25,7 @@ on:
         required: true
         default: "14"
       app_ref:
-        description: "Branch or tag of WSDL-Studio/namiar to take the theme and the rock relief code from"
+        description: "Published generator channel (package the branch or tag first)"
         required: true
         default: "main"
       contours:
@@ -91,6 +89,7 @@ jobs:
           country: ${{ matrix.country }}
 
   build:
+    environment: map-tools
     permissions:
       contents: write
     needs: download
@@ -100,21 +99,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: WSDL-Studio/namiar
-          ref: ${{ inputs.app_ref }}
-          token: ${{ secrets.NAMIAR_APP_READ }}
-          persist-credentials: false
-          path: app-repo
-          # The theme, and the modules map-reader needs to build (with MUDNAV_CORE_ONLY Gradle leaves the app out).
-          sparse-checkout: |
-            app/src/main/assets/mudnav-theme
-            core
-            map-reader
-            tools-data
-            gradle
-            tools/mapa-proba
+      - name: Fetch verified map generator
+        id: runtime
+        env:
+          GH_TOKEN: ${{ secrets.MAP_TOOLS_READ }}
+          TOOL_REF: ${{ inputs.app_ref || 'main' }}
+        run: python3 -I tools/fetch_map_runtime.py
       - name: Disk space
         run: |
           # Tools of the hosted image this job never uses: about 30 GB more room for the OSM data and Planetiler's files.
@@ -128,17 +118,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-        with:
-          # Caches of a public repository are readable by forks' pull requests: the private build is not cached.
-          cache-disabled: true
-      - name: Rock relief code (map-reader jars)
-        working-directory: app-repo
-        run: MUDNAV_CORE_ONLY=1 ./gradlew -q :map-reader:toolJars && ls map-reader/build/tool-jars
       - name: Verify the public marker database
         run: |
           python3 -I tools/fetch_tile_pois.py pois.tsv.gz
-          ls -la pois.tsv.gz app-repo/app/src/main/assets/cities.tsv
+          ls -la pois.tsv.gz map-runtime/app/src/main/assets/cities.tsv
       - name: Terrain heights of the mountain ranges
         run: |
           # Each range in the map catalogue carries its DEM (.hgt tiles in a zip); overlapping ranges share files.
@@ -234,8 +217,8 @@ jobs:
           BOX=$(python3 -I planetiler/poly_box.py polys/*.poly)
           curl -sSfL --retry 5 --retry-all-errors --retry-delay 20 -o water.zip https://osmdata.openstreetmap.de/download/water-polygons-split-4326.zip
           unzip -q -j water.zip -d water && rm water.zip
-          python3 -I app-repo/tools/mapa-proba/sea.py --fetch-depth "$BOX" sea-depth
-          SEA_DEPTH=sea-depth python3 -I app-repo/tools/mapa-proba/sea.py --geojson water "$BOX" sea.geojson
+          python3 -I map-runtime/tools/mapa-proba/sea.py --fetch-depth "$BOX" sea-depth
+          SEA_DEPTH=sea-depth python3 -I map-runtime/tools/mapa-proba/sea.py --geojson water "$BOX" sea.geojson
           echo "sea: $(( ($(date +%s) - start) / 60 )) min, box $BOX, sea.geojson $(( $(stat -c %s sea.geojson) / 1048576 )) MB" | tee stats/sea.txt
           rm -rf water sea-depth
       - name: Planetiler
@@ -243,8 +226,9 @@ jobs:
           MAXZOOM: ${{ inputs.maxzoom }}
         run: |
           curl -sSfL --retry 3 -o planetiler.jar "$PLANETILER"
+          echo "f310bd0413e2e4512b27f4046d418664e8e1d3bf31603c2a70e23de06c167e4d  planetiler.jar" | sha256sum -c
           mkdir -p cls stats
-          JARS="app-repo/map-reader/build/tool-jars/*"
+          JARS="map-runtime/lib/*"
           javac -proc:none -d cls -cp "planetiler.jar:$JARS" planetiler/NamiarProfile.java
           # A range ends at tile level 15 with the objects of app zoom 17 (as buduj.sh DEEP=1); other depths: level + 1.
           if [ "$MAXZOOM" = 15 ]; then DEEPEST=17; else DEEPEST=$((MAXZOOM + 1)); fi
@@ -254,8 +238,8 @@ jobs:
               if [ "$d" -gt "$peak" ]; then peak=$d; echo "temporary files peak: $peak MB" > stats/disk-peak.txt; fi; done ) &
           /usr/bin/time -v -o stats/planetiler-time.txt java -Xmx10g -cp "planetiler.jar:cls:$JARS" namiar.tiles.NamiarProfile \
             --osm=slim.osm.pbf $([ -f sea.geojson ] && echo --sea=sea.geojson) --tag_mapping=tag-mapping.xml --dem=dem --deepest_app_zoom="$DEEPEST" \
-            --theme=app-repo/app/src/main/assets/mudnav-theme/mudnav.xml \
-            --pois=pois.tsv.gz --cities=app-repo/app/src/main/assets/cities.tsv \
+            --theme=map-runtime/app/src/main/assets/mudnav-theme/mudnav.xml \
+            --pois=pois.tsv.gz --cities=map-runtime/app/src/main/assets/cities.tsv \
             --out=trial.mbtiles --minzoom=8 --maxzoom="$MAXZOOM" --tmpdir=pt-tmp 2>&1 | grep -v "^\s*$" | tail -80
           ls -la trial.mbtiles
           echo "trial.mbtiles: $(( $(stat -c %s trial.mbtiles) / 1048576 )) MB" > stats/size.txt
