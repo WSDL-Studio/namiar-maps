@@ -1,0 +1,39 @@
+# EUMETSAT LI Lightning Flashes · offline preview
+
+This tool reads a trusted original Data Store ZIP for [EO:EUM:DAT:0691](https://data.eumetsat.int/product/EO:EUM:DAT:0691). It supports the operational ten-minute full-disk LFL archive with one body and one trailer. It does not implement a public endpoint, subscription, automatic download, alerting or map layer. No credentials are needed for decoding.
+
+## Replay
+
+Run from `radar/lightning` with Python 3.12 in a virtual environment. Keep real inputs and outputs outside the repository.
+
+```sh
+python -m pip install --only-binary=:all: -r requirements.txt
+python -m unittest -v test_decode
+python decode.py /path/to/product.zip
+python decode.py /path/to/product.zip --bbox -10 35 35 65
+```
+
+The output is one JSON document on stdout. Coordinates use degrees, bounding boxes use west, south, east, north with inclusive edges. The default 11°E–25°E, 47°N–56°N rectangle includes PL/CZ/SK and adjacent territory. It is not a country boundary or coverage mask. The larger example is a positive control for the December sample.
+
+## Semantics
+
+- Preserve `previewOnly` and `coverageVerified=false`. A usable product with an empty selection reports `no_detections`. A flagged product is `degraded`, even when empty. An invalid archive exits with an error. Never replace a previously verified snapshot with an error or interpret missing observations as safe weather. This decoder does not decide freshness. The input may be historical.
+- Check the ZIP manifest, NetCDF member lengths and integrity, platform, window and trailer reference. The declared MD5 is only a corruption check. Use original provider downloads, never arbitrary user uploads to a public service. The size and time limits are local preview guards. Additional chunk layouts, changed clocks and fill values fail closed.
+- The [LI L2 data guide](https://user.eumetsat.int/s3/eup-strapi-media/MTG_LI_Level_2_data_guide_Appendices_5967c5a472.pdf#page=39) defines the inverted filter scale. A `filterScore` of 0 means high confidence, 1 means low. Keep the score for evaluation. This is not a probability or a distance error. No threshold was calibrated from this sample.
+- `observedAt` uses each flash's UTC time since 2000, rounded to milliseconds. The first contributing event may precede the nominal interval. Sorting uses the output timestamp, then ID. IDs must be unique within the input. Preserve distinct IDs at one time. Test consecutive cycles before deciding cross-file deduplication. Never use an ID as a permanent global key.
+- LI detects optical lightning activity. It [cannot distinguish in-cloud from ground strikes](https://user.eumetsat.int/s3/ope-eup-strapi-media/OSS_Operational_Services_Specification_f6c35af66a.pdf#page=47). Use an approximate area and timestamp, separate from radar reflectivity and precipitation. Coordinate packing is not measurement accuracy. A [comparison with independent observations](https://amt.copernicus.org/articles/19/6625/2026/amt-19-6625-2026.html) is needed to assess location performance.
+- Retain the output attribution, source URL, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and change description. No API credentials, real ZIP, derived records or scheduled jobs belong in this change.
+
+## Manual validation · 2026-12-18 UTC
+
+The original 177,795-byte archive covered 22:30:03–22:40:03. Trailer creation was 22:40:17. The [Data Store catalog](https://api.eumetsat.int/data/search-products/2.0.0/os?pi=EO:EUM:DAT:0691&format=json&dtstart=2026-12-18T22:30:04Z&dtend=2026-12-18T22:40:02Z) reported an update at 22:40:41.113. That is 38.113 seconds after the window ended. Individual detections were approximately 39–638 seconds old at that timestamp. Download availability and delivery to a phone were not timed.
+
+| Check | Result |
+| --- | --- |
+| Full disk | 7,574 records and 7,574 distinct IDs, matching the trailer flash duration histogram total |
+| Quality | No L1b warning flags, 6,791 scores of 0, 457 of 0.052 and 326 of 1 |
+| Time | Five records start up to 273 ms before the window, all retained |
+| PL/CZ/SK rectangle | 0 detections, also 0 in the larger 10,46,26,57 rectangle |
+| Wider European rectangle | 4 detections, all with score 0 |
+
+Before any rollout, replay multiple neighbouring products with a known storm over PL/CZ/SK. Validate latency, quality flags, empty windows, dropped cycles and duplicates. Compare against an independent reference before considering any proximity feature. No safety alerts from this preview.
