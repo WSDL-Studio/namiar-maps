@@ -28,6 +28,26 @@ class PublishTest(unittest.TestCase):
     def index(self):
         return json.loads(self.store.read(p.INDEX)[0])
 
+    def test_timings_do_not_change_manifest_or_expose_keys(self):
+        metrics = {}
+        self.run_batch([NOW], metrics=metrics)
+        self.assertEqual(metrics["converted"], 1)
+        self.assertEqual(set(metrics), {"index_read_ms", "conversion_ms", "upload_ms", "verify_ms",
+                                        "commit_ms", "scan_age_at_commit_s", "converted"})
+        self.assertTrue(all(isinstance(v, (int, float)) and v >= 0 for v in metrics.values()))
+        self.assertFalse(set(metrics).intersection(self.index()))
+        unchanged = {}
+        self.assertEqual(self.run_batch([NOW], metrics=unchanged), "unchanged")
+        self.assertFalse(unchanged)
+
+    def test_listing_telemetry_needs_no_additional_requests(self):
+        now = NOW + dt.timedelta(seconds=330)
+        listing = Mock(return_value={NOW: ("key", TAG)})
+        metrics = {}
+        p.await_scan(listing=listing, clock=lambda: now, metrics=metrics)
+        listing.assert_called_once_with(now)
+        self.assertEqual(metrics, {"first_listing_age_s": 330, "last_listing_age_s": 330, "listings": 1})
+
     def test_real_conversion(self):
         data = fixture(self.root).read_bytes()
         with patch.object(p, "fetch", return_value=data):
