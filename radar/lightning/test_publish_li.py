@@ -3,6 +3,8 @@ import json
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 from test_decode import package, BODY
 import publish_li as p
 
@@ -102,9 +104,86 @@ class Publish(unittest.TestCase):
 
             with self.subTest(flag=flag), self.assertRaises(p.QualityError) as rejected:
                 p.publish(self.store, (END, END+41, PID), lambda _: package(warn).getvalue(), lambda: NOW)
-            self.assertEqual(rejected.exception.reasons, flag)
+            suffix = " scope=unknown" if flag == "truncated_flashes" else ""
+            self.assertEqual(rejected.exception.reasons, flag + suffix)
             self.assertEqual(rejected.exception.window, p.iso(END))
             self.assertEqual(self.store.items, original)
+
+    @staticmethod
+    def truncated(values=(2,), dtype="u2", local=(0,), extra=None):
+        def change(f, name):
+            if name != BODY:
+                return
+            del f["truncated_flashes"]
+            f["truncated_flashes"] = np.array(values, dtype)
+            data = f["truncated_flashes"]
+            data.attrs["long_name"] = np.bytes_("Truncated flash indices")
+            f["latitude"][:] = [19000 if i in local else 10000 for i in range(3)]
+            if extra:
+                extra(f)
+        return package(change).getvalue()
+
+    def test_inspection_is_strict_and_reports_scope_even_with_rollout_enabled(self):
+        raw = self.truncated()
+        with patch.dict(p.os.environ, LI_REGIONAL_TRUNCATION_DEV="true"):
+            report = p.inspect_product(PID, lambda _: raw)
+        self.assertIn("flags=truncated_flashes scope=outside", report)
+        with self.assertRaises(p.QualityError):
+            self.publish(raw)
+        self.assertFalse(self.store.items)
+
+    def test_regional_opt_in_keeps_selected_rows_and_schema(self):
+        for local in ((0,), ()):
+            raw = self.truncated(local=local)
+            strict = p.decode(p.BytesIO(raw))
+            self.assertEqual(strict["warnings"], ["truncated_flashes"])
+            self.assertEqual(strict["state"], "degraded")
+            store = Memory()
+            p.publish(store, self.cycle, lambda _: raw, lambda: NOW, allow_outside=True)
+            index = json.loads(store.items[p.INDEX])
+            self.assertEqual(index["state"], "detections" if local else "no_detections")
+            self.assertFalse(index["coverageVerified"])
+            self.assertNotIn("truncationScope", index)
+            self.assertEqual(index["warnings"], [])
+            frame = json.loads(store.items[p.PREFIX + index["frames"][0]["path"]])
+            self.assertEqual(frame["flashes"], strict["flashes"])
+
+    def test_either_index_convention_can_block_publication(self):
+        self.publish()
+        previous = self.store.items.copy()
+        for local in ((1,), (2,), (0, 1, 2)):
+            raw = self.truncated(local=local)
+            with self.subTest(local=local), self.assertRaises(p.QualityError) as rejected:
+                p.publish(self.store, (END, END+40, PID), lambda _: raw, lambda: NOW, allow_outside=True)
+            self.assertIn("scope=possible_regional", rejected.exception.reasons)
+            self.assertEqual(previous, self.store.items)
+
+    def test_malformed_indices_and_l1b_flags_still_block_regional_mode(self):
+        cases = [dict(values=v) for v in ((0,), (3,), (65535,), (2, 2), (2, 2, 2, 2))]
+        cases.extend(dict(dtype=d) for d in ("i2", "u4", "f4"))
+        cases.append(dict(extra=lambda f: f["truncated_flashes"].attrs.update(_FillValue=2)))
+        cases.append(dict(extra=lambda f: f["truncated_flashes"].attrs.update(scale_factor=0.5)))
+        for flag in p.WARNINGS:
+            cases.append(dict(extra=lambda f, key=flag: f[key].__setitem__((), 1)))
+        for options in cases:
+            raw = self.truncated(**options)
+            with self.subTest(options=options), self.assertRaises(p.QualityError):
+                p.publish(self.store, self.cycle, lambda _: raw, lambda: NOW, allow_outside=True)
+            self.assertFalse(self.store.items)
+
+    def test_outside_exception_cannot_waive_an_unknown_warning(self):
+        doc = p.decode(p.BytesIO(self.truncated()), assess_truncation=True)
+        doc["warnings"].append("future_flag")
+        with patch.object(p, "decode", return_value=doc), self.assertRaises(p.QualityError):
+            p.publish(self.store, self.cycle, lambda _: b"", lambda: NOW, allow_outside=True)
+        self.assertFalse(self.store.items)
+
+    def test_regional_policy_requires_explicit_opt_in(self):
+        for value in ("", "false", "1", "TRUE", "true"):
+            with patch.dict(p.os.environ, LI_INSPECT_PRODUCT="", LI_REGIONAL_TRUNCATION_DEV=value), \
+                    patch.object(p, "Weather"), patch.object(p, "discover"), patch.object(p, "publish") as send:
+                p.run([])
+                self.assertEqual(send.call_args.kwargs["allow_outside"], value == "true")
 
     def test_quality_message_is_allowlisted(self):
         error = p.QualityError(["l1b_missing_warning", "unsafe\n::error::text"], END)
