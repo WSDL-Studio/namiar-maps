@@ -1,4 +1,4 @@
-"""Graf dróg pieszych MudNav w kaflach 0,5° × 0,5° (format MNWT) – cała Polska, Czechy i Słowacja, miasta, lasy i góry.
+"""Graf dróg pieszych Namiar w kaflach 0,5° × 0,5° (format MNWT) – cała Polska, Czechy i Słowacja, miasta, lasy i góry.
 
 Silnik tras w telefonie dociąga kafle w trakcie liczenia trasy, więc trasa może iść przez dowolną liczbę kafli
 (Kraków → Zakopane tak samo jak spacer po parku). Graf jest „ściągnięty”: zostają tylko skrzyżowania (i węzły na

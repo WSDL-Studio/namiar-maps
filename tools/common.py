@@ -11,7 +11,7 @@ import sys
 import time
 import urllib.request
 
-UA = "MudNav-maps/1.0 (+https://github.com/WSDL-Studio/namiar-maps)"
+UA = "Namiar-maps/1.0 (+https://github.com/WSDL-Studio/namiar-maps)"
 
 
 def log(*a):

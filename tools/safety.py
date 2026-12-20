@@ -1,4 +1,4 @@
-"""Codzienny checker bezpieczeństwa dla MudNav (uruchamiany w GitHub Actions).
+"""Codzienny checker bezpieczeństwa dla Namiar (uruchamiany w GitHub Actions).
 
 Od 2.12 tylko komunikaty parków narodowych (zamknięcia, oblodzenie, wiatrołomy) → safety.json.
 Zamknięcia szlaków: akcja poi-data (wyciąg OSM) → wydanie poi-data; lawiny: tools/conditions.py → conditions.json.
@@ -12,7 +12,7 @@ import datetime, html, json, re, sys, time, urllib.parse
 
 from common import LEVELS, http_get, log  # noqa: F401 – LEVELS używa slovakia()
 
-UA = "MudNav-safety-checker/1.0 (+https://github.com/WSDL-Studio/namiar-maps)"
+UA = "Namiar-safety-checker/1.0 (+https://github.com/WSDL-Studio/namiar-maps)"
 SCALE = 100000
 
 def get(url, data=None, timeout=90):

@@ -1,4 +1,4 @@
-"""Graf dróg pieszych dla silnika tras MudNav (offline, Android i iOS).
+"""Graf dróg pieszych dla silnika tras Namiar (offline, Android i iOS).
 
 Z pliku OSM bierze wszystko, po czym da się iść: ścieżki, chodniki, drogi gruntowe, ulice, schody – w mieście i w górach.
 Autostrady, drogi ekspresowe i drogi z zakazem ruchu pieszego pomija. Każdy odcinek (między kolejnymi węzłami OSM)

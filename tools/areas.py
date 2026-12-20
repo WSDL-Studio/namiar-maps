@@ -1,4 +1,4 @@
-"""Uproszczenie granic obszarów (lasy, łąki, pola, zabudowa, parki) w danych map MudNav.
+"""Uproszczenie granic obszarów (lasy, łąki, pola, zabudowa, parki) w danych map Namiar.
 
 Obszary to największa część map krajów (w Krakowie ok. 38%), a ich granice w OSM mają punkt co kilka metrów.
 Przy największym przybliżeniu mapy (zoom 18) różnicy poniżej TOLERANCE_M nie widać, więc zostawiamy tylko punkty

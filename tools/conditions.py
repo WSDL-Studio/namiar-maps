@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pliki warunków dla aplikacji MudNav: komunikaty lawinowe w postaci, którą aplikacja maluje na mapie.
+"""Pliki warunków dla aplikacji Namiar: komunikaty lawinowe w postaci, którą aplikacja maluje na mapie.
 
 - conditions.json (kilka KB, co godzinę w sezonie): komunikaty – stopnie w strefach wysokości, problemy z wystawami,
   ważność, wydawca i regiony EAWS, których dotyczą. Aplikacja pobiera go przy każdym uruchomieniu.
@@ -29,7 +29,7 @@ import argparse, datetime as dt, json, sys
 import border_snap
 from common import LEVELS, http_get, log, simplify  # noqa: F401 – LEVELS używa bulletin()
 
-UA = "MudNav-maps/1.0 (warunki dla aplikacji MudNav)"
+UA = "Namiar-maps/1.0 (warunki dla aplikacji Namiar)"
 ASPECTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 TREELINE = {"PL-12": 1500, "PL-01": 1250, "PL-02": 1150, "PL-03": 1150, "CZ-04": 1250, "CZ-06": 1250}  # domyślnie 1500 (Tatry, Fatra)
 PROBLEMS = {  # typy EAWS → nazwy jak w komunikatach TOPR

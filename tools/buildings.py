@@ -1,4 +1,4 @@
-"""Budynki do map krajów MudNav – w odchudzonej postaci.
+"""Budynki do map krajów Namiar – w odchudzonej postaci.
 
 Zwykłe budynki to około połowy danych OSM, dlatego mapy krajów ich dotąd nie miały. Tu zostaje sam obrys:
  - jeden tag building=yes (bez adresów, numerów domów, rodzaju, liczby pięter),

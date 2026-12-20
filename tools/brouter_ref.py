@@ -1,4 +1,4 @@
-"""Trasy wzorcowe z BRoutera (brouter.de, profil hiking-mountain) do porównania z silnikiem tras MudNav.
+"""Trasy wzorcowe z BRoutera (brouter.de, profil hiking-mountain) do porównania z silnikiem tras Namiar.
 
 Użycie: python3 brouter_ref.py routing-reference.json katalog_wynikowy
 Dla każdej trasy zapisuje <nr>.geojson (pierwszy wariant BRoutera).
@@ -20,7 +20,7 @@ def main(tests, out):
         ll = '|'.join(f'{lon:.6f},{lat:.6f}' for lat, lon in r['points'])
         for attempt in range(3):
             try:
-                body = http_get(URL.format(ll=ll), timeout=60, ua='MudNav-routing-test')
+                body = http_get(URL.format(ll=ll), timeout=60, ua='Namiar-routing-test')
                 open(os.path.join(out, f'{i:02d}.geojson'), 'wb').write(body)
                 props = json.loads(body)['features'][0]['properties']
                 print(f"{i:02d} {r['name']}: {int(props['track-length']) / 1000:.2f} km, ↑{props.get('filtered ascend')} m, "

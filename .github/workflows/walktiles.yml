@@ -1,4 +1,4 @@
-name: Kafle tras (silnik MudNav)
+name: Walk graph tiles (Namiar routing)
 
 # Graf dróg pieszych w kaflach 0,5° (tools/walktiles.py) dla Polski, Czech i Słowacji – miasta, lasy i góry.
 # Aplikacja pobiera kafle swoich map i dociąga brakujące w trakcie liczenia trasy. Kafle *.mnwt trafiają do niezmiennego
@@ -7,7 +7,7 @@ name: Kafle tras (silnik MudNav)
 on:
   workflow_dispatch:
   schedule:
-    # Co tydzień (wtorek) – świeże szlaki i zamknięcia dla silnika MudNav (plan: docs/SILNIK.md w namiar).
+    # Co tydzień (wtorek) – świeże szlaki i zamknięcia dla silnika Namiar (plan: docs/SILNIK.md w namiar).
     - cron: "17 3 * * 2"
 
 permissions:
@@ -106,8 +106,8 @@ jobs:
         uses: ./.github/actions/release-upload
         with:
           tag: walk-tiles
-          title: "Silnik tras MudNav – kafle grafu"
-          notes: "Katalog walk-tiles.json kafli grafu dróg pieszych (PL, CZ, SK) dla silnika tras MudNav – kafle w wydaniach walk-tiles-<przebieg>. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
+          title: "Namiar routing – walk graph tiles"
+          notes: "Katalog walk-tiles.json kafli grafu dróg pieszych (PL, CZ, SK) dla silnika tras Namiar – kafle w wydaniach walk-tiles-<przebieg>. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
           files: walk-tiles.json
       - name: Sprzątanie starych wersji
         env:
