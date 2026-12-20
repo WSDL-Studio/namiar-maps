@@ -1,7 +1,7 @@
-name: Trasy wzorcowe (BRouter)
+name: BRouter reference routes
 
-# Zestaw wzorcowy WE-04 (routing-reference.json): trasy z brouter.de do porównania z silnikiem Namiar.
-# Wynik: brouter-reference.zip w wydaniu „routing”. Porównanie liczy test WalkReferenceTest w namiar.
+# Compare Namiar routing against the WE-04 routes from brouter.de in routing-reference.json.
+# WalkReferenceTest reads brouter-reference.zip from the routing release.
 on:
   workflow_dispatch:
   push:
@@ -17,16 +17,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Trasy z BRoutera
+      - name: Fetch routes from BRouter
         run: python3 tools/brouter_ref.py routing-reference.json out/brouter
-      - name: Paczka
+      - name: Package reference routes
         run: |
           cp routing-reference.json out/
           (cd out && zip -q -r brouter-reference.zip brouter routing-reference.json)
-      - name: Publikacja (wydanie „routing”)
+      - name: Publish the routing release
         uses: ./.github/actions/release-upload
         with:
           tag: routing
-          title: "Trasy wzorcowe BRoutera (porównanie silnika tras)"
-          notes: "brouter-reference.zip: trasy z brouter.de dla zestawu routing-reference.json – do testu WalkReferenceTest w namiar."
+          title: "BRouter reference routes for routing comparisons"
+          notes: "brouter-reference.zip contains BRouter routes for the cases in routing-reference.json used by WalkReferenceTest in Namiar."
           files: out/brouter-reference.zip

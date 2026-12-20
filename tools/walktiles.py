@@ -1,31 +1,28 @@
-"""Graf dróg pieszych Namiar w kaflach 0,5° × 0,5° (format MNWT) – cała Polska, Czechy i Słowacja, miasta, lasy i góry.
+"""Namiar pedestrian graph tiles (0.5° × 0.5°, MNWT) for Poland, Czechia and Slovakia.
 
-Silnik tras w telefonie dociąga kafle w trakcie liczenia trasy, więc trasa może iść przez dowolną liczbę kafli
-(Kraków → Zakopane tak samo jak spacer po parku). Graf jest „ściągnięty”: zostają tylko skrzyżowania (i węzły na
-brzegu kafla), a kształt drogi między nimi zapisany jest jako lista punktów pośrednich w różnicach współrzędnych.
+The phone fetches additional tiles during routing. A route may cross any number of tiles.
+The contracted graph retains junctions and boundary nodes. Each edge stores intermediate
+shape points as coordinate deltas. An OSM segment belongs to the tile of its first node.
+Shared nodes list adjacent tiles and are joined across tiles by identical coordinates.
 
-Każdy odcinek OSM (dwa kolejne węzły drogi) należy do kafla swojego pierwszego węzła. Węzeł, który występuje
-w kilku kaflach, jest w każdym z nich węzłem brzegowym z listą pozostałych kafli – silnik łączy kafle po
-identycznych współrzędnych (ten sam węzeł OSM).
+Each <name>.mnwt file is gzip compressed. Integers marked varint are unsigned, zz is zigzag.
+  'MNWT' u16 version=1 u16 0 | i32 latIdx i32 lonIdx (lat = idx·0.5 − 90, lon = idx·0.5 − 180)
+  varint nodeCount, edgeCount, boundaryNodeCount
+  nodes: zz Δlat, zz Δlon (microdegrees relative to the previous node, starting at the tile corner),
+         varint elevation+1000 (0 if missing)
+  edges: varint a, zz (b − a), varint flags (walkgraph.py bits 13–14 refer to the tile edge
+         direction a → b), varint intermediatePointCount
+         points: zz Δlat, zz Δlon from the previous point, starting at node a, zz Δelevation
+         starting at the elevation of node a (0 if missing)
+  boundary nodes: varint node, varint tileCount, then zz ΔlatIdx, zz ΔlonIdx per tile
 
-Format pliku <nazwa>.mnwt (cały w gzip), liczby jako varint (bez znaku), wartości ze znakiem jako zigzag:
-  'MNWT' u16 wersja=1 u16 0 | i32 latIdx i32 lonIdx (kafel: lat = idx·0,5 − 90, lon = idx·0,5 − 180)
-  varint liczbaWęzłów, liczbaOdcinków, liczbaBrzegowych
-  węzły:     zz Δlat, zz Δlon [mikrostopnie, względem poprzedniego węzła; pierwszy względem rogu kafla],
-             varint wysokość+1000 (0 = brak)
-  odcinki:   varint a, zz (b − a), varint flagi (jak w walkgraph.py; bity kierunku 13–14 względem a → b odcinka
-             w kaflu, nie drogi OSM), varint liczbaPunktówPośrednich,
-             punkty: zz Δlat, zz Δlon (względem poprzedniego punktu, zaczynając od węzła a), zz Δwysokości
-             (pierwszy względem wysokości węzła a; brak wysokości = 0)
-  brzegowe:  varint węzeł, varint liczbaKafli, dla każdego zz ΔlatIdx, zz ΔlonIdx
+The walk-tiles.json catalogue contains generated (YYYY-MM-DD), tileSize (0.5) and tiles
+(name, sizeBytes, sha256, url). Clients prefer the immutable URL in walk-tiles-<run>.
+The walk-tiles release holds the catalogue only. See FORMATS.md.
 
-Katalog walk-tiles.json (tryb `catalog`): {"generated": "RRRR-MM-DD", "tileSize": 0.5, "tiles": [{"name", "sizeBytes",
-"sha256", "url"}]} – `url` to niezmienny adres kafla w wydaniu walk-tiles-<przebieg> (aplikacja woli go od adresu
-w wydaniu „walk-tiles”, gdzie leży tylko katalog) – patrz FORMATS.md.
-
-Użycie:
-  python3 walktiles.py osm wejście.osm.pbf S W N E katalog   – kafle w prostokącie S W N E (wyrównanym do 0,5°)
-  python3 walktiles.py catalog katalog_kafli walk-tiles.json ADRES_WYDANIA [data]
+Usage:
+  python3 walktiles.py osm input.osm.pbf S W N E directory  (bounds aligned to 0.5°)
+  python3 walktiles.py catalog directory walk-tiles.json RELEASE_URL [date]
 """
 import datetime
 import gzip

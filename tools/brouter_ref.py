@@ -1,7 +1,7 @@
-"""Trasy wzorcowe z BRoutera (brouter.de, profil hiking-mountain) do porównania z silnikiem tras Namiar.
+"""Fetch BRouter reference routes (brouter.de, hiking-mountain) to compare with Namiar routing.
 
-Użycie: python3 brouter_ref.py routing-reference.json katalog_wynikowy
-Dla każdej trasy zapisuje <nr>.geojson (pierwszy wariant BRoutera).
+Usage: python3 brouter_ref.py routing-reference.json output_directory
+Each <number>.geojson file contains the first BRouter alternative for that route.
 """
 import json
 import os

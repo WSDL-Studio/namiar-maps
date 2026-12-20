@@ -1,24 +1,24 @@
-"""Graf dróg pieszych dla silnika tras Namiar (offline, Android i iOS).
+"""Pedestrian graph for the Namiar routing engine (offline on Android and iOS).
 
-Z pliku OSM bierze wszystko, po czym da się iść: ścieżki, chodniki, drogi gruntowe, ulice, schody – w mieście i w górach.
-Autostrady, drogi ekspresowe i drogi z zakazem ruchu pieszego pomija. Każdy odcinek (między kolejnymi węzłami OSM)
-dostaje: klasę drogi, trudność SAC (T1–T6), kolory szlaków znakowanych (z relacji route=hiking) i chodnik przy drodze.
-Węzły dostają wysokość z SRTM 1" (te same kafle co poziomice – tools/contours.py).
+Extract walkable paths, pavements, tracks, streets and steps from OSM. Skip motorways,
+expressways and ways closed to pedestrians. For each segment between adjacent OSM nodes,
+encode its road class, SAC grade (T1–T6), marked hiking route colours and sidewalk flag.
+Nodes use the same one-arcsecond SRTM elevation tiles as tools/contours.py.
 
-Format (little-endian, cały plik w gzip):
-  'MNWG' u16 wersja=1 u16 0 | i32 minLatE6 minLonE6 maxLatE6 maxLonE6 | i32 liczbaWęzłów i32 liczbaOdcinków
-  węzły:    i32 latE6, i32 lonE6, i16 wysokość [m] (-32768 = brak)
-  odcinki:  i32 a, i32 b, u16 flagi
-            bity 0–3 klasa (0 ścieżka/chodnik, 1 schody, 2 droga gruntowa, 3 ulica osiedlowa/serwisowa,
-                            4 droga lokalna, 5 droga wojewódzka, 6 droga krajowa, 7 via ferrata)
-            bity 4–6 SAC (0 brak, 1–6), bity 7–11 kolory szlaków (czerwony, niebieski, zielony, żółty, czarny),
-            bit 12 chodnik przy drodze,
-            bit 13 tylko w kierunku a→b, bit 14 tylko w kierunku b→a (szlak jednokierunkowy, np. Orla Perć
-            Zawrat → Kozi Wierch); bez bitów 13–14 – w obie strony. Starsze aplikacje bity ignorują (zgodne wstecz).
+File format (little-endian, gzip):
+  'MNWG' u16 version=1 u16 0 | i32 minLatE6 minLonE6 maxLatE6 maxLonE6 | i32 nodes i32 edges
+  nodes: i32 latE6, i32 lonE6, i16 elevation in metres (-32768 if missing)
+  edges: i32 a, i32 b, u16 flags
+    bits 0–3: class (0 path or pavement, 1 steps, 2 track, 3 residential or service street,
+              4 local road, 5 regional road, 6 national road, 7 via ferrata)
+    bits 4–6: SAC (0 unknown, 1–6), bits 7–11: trail colours (red, blue, green, yellow, black)
+    bit 12: sidewalk, bit 13: a to b only, bit 14: b to a only (e.g. Orla Perć from Zawrat to
+    Kozi Wierch). Neither direction bit means bidirectional. Older clients ignore both bits.
 
-Użycie: python3 walkgraph.py wejście.osm.pbf S W N E wynik.walk.gz
-Akcje nie budują już grafów pasm (.walk.gz) – klasy Relations, Ways i Dem oraz flagi odcinka są podstawą kafli
-tools/walktiles.py (format MNWT, FORMATS.md); samodzielne uruchomienie służy testom porównawczym.
+Usage: python3 walkgraph.py input.osm.pbf S W N E result.walk.gz
+Actions no longer builds .walk.gz files for mountain ranges. The MNWT tile builder in
+tools/walktiles.py reuses Relations, Ways, Dem and the edge flags. See FORMATS.md.
+Run this standalone script for comparisons.
 """
 import gzip
 import math

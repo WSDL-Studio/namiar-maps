@@ -1,12 +1,11 @@
-"""Codzienny checker bezpieczeństwa dla Namiar (uruchamiany w GitHub Actions).
+"""Legacy park announcements for Namiar. The current safety workflow mirrors OSM closures only.
 
-Od 2.12 tylko komunikaty parków narodowych (zamknięcia, oblodzenie, wiatrołomy) → safety.json.
-Zamknięcia szlaków: akcja poi-data (wyciąg OSM) → wydanie poi-data; lawiny: tools/conditions.py → conditions.json.
-Funkcje closures()/slovakia()/page_level() zostają do porównań ręcznych (nie są wołane).
-3. Komunikaty parków (od 3.12: 24 parki i CHKO w PL, CZ i SK; strony z wykazu zweryfikowanego 2–3.12.2026): karty
-„komunikat turystyczny”, listy artykułów, tabele stanu, nagłówki sekcji i RSS. Do aplikacji idzie tylko tytuł, źródło
-i link (bez treści). Odpadają: obiekty (wystawy, muzea, centra informacji), otwarcia, wpisy starsze niż 45 dni
-i okresy, które już minęły. Każde źródło jest niezależne – błąd jednego nie blokuje reszty.
+The script writes park announcements to safety.json. The poi-data workflow publishes OSM trail
+closures separately. This script does not invoke closures(), slovakia() or page_level().
+The 24 park and protected area sources in Poland, Czechia and Slovakia include notices,
+article lists, status tables, section headers and RSS feeds. Keep only the title, source
+and link. Exclude facility news, openings, entries older than 45 days and expired periods.
+A failure in one source does not prevent the remaining sources from running.
 """
 import datetime, html, json, re, sys, time, urllib.parse
 
