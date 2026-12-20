@@ -22,7 +22,6 @@ po obu stronach + nowy plik wzorcowy).
 | Kopia zamknięć szlaków z OSM | `safety.yml` | co 2 godziny | `latest` | `closures.tsv` |
 | Baza obiektów (szczyty, schroniska, drogowskazy…) – lustro z prywatnego repozytorium aplikacji | `poi-data.yml` w `mudnavprod` | codziennie w nocy | `poi-data` | `pois.tsv.gz`, `trails.tsv.gz`, `poi-data.json` |
 | Opisy z Wikipedii w 4 językach (pl, sk, cs, en): artykuł w danym języku albo tłumaczenie maszynowe Argos Translate (offline, z pamięcią tłumaczeń) | `wiki-texts.yml` | co tydzień (wtorek, po poi-data), ręcznie | `wiki-texts` | `wiki.tsv.gz`, `wiki-texts.json` |
-| Trasy wzorcowe BRoutera do porównania z silnikiem tras | `reference.yml` | po zmianie `routing-reference.json`, ręcznie | `routing` | `brouter-reference.zip` |
 | Strona odbiorcy namiaru (mapa w przeglądarce, przycisk „Zainstaluj”) | GitHub Pages z `docs/` | przy każdym push na `main` | – | `docs/namiar/index.html` |
 | Diagnostyka: znaczniki OSM w prostokącie / ubezpieczenia na szlakach | `probe.yml` (pole `kind`) | ręcznie | – | podsumowanie przebiegu |
 
@@ -48,7 +47,7 @@ funkcje i stałe formatów w `tools/common.py`. Uruchamiamy z katalogu repozytor
 | `conditions.py` | komunikaty lawinowe (CAAML) → `conditions.json`, granice regionów → `avalanche-regions.json` |
 | `border_snap.py` | granice regionów dociągnięte do granicy państwa z OSM (wołane przez `conditions.py`; pole `border` w `avalanche-regions.json`) |
 | `safety.py` | format komunikatów parków do testów poza Actions |
-| `brouter_ref.py`, `hazards_probe.py` | trasy wzorcowe z brouter.de; podgląd znaczników ubezpieczeń |
+| `hazards_probe.py` | podgląd znaczników ubezpieczeń |
 
 Akcje złożone w `.github/actions/`: `osm-download` (wyciąg Geofabrik jako artefakt, pobierany raz na przebieg),
 `map-tools` (osmium, osmosis + mapsforge-map-writer, biblioteki Pythona), `release-upload` (wydanie + pliki z `--clobber`).
