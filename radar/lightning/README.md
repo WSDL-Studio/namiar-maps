@@ -37,3 +37,22 @@ The original 177,795-byte archive covered 22:30:03–22:40:03. Trailer creation 
 | Wider European rectangle | 4 detections, all with score 0 |
 
 Before any rollout, replay multiple neighbouring products with a known storm over PL/CZ/SK. Validate latency, quality flags, empty windows, dropped cycles and duplicates. Compare against an independent reference before considering any proximity feature. No safety alerts from this preview.
+
+## Investigating a rejected cycle
+
+The regular dispatch leaves the last verified R2 manifest and its timestamps unchanged on a quality failure.
+The failed step identifies the UTC window end and lists only known flags. The run stays red when publication fails.
+A gap is missing data, including when a previous frame contained zero regional detections.
+
+In **EUMETSAT lightning DEV**, select **Run workflow** on **main**. To inspect one historical product, enter
+the full Data Store LI LFL product identifier without the ZIP extension in **inspect_product**.
+Use the sensing window in UTC, not the creation time. The inspection step reads one product, runs the same
+decoder and quality checks, and reports a warning for rejected input. A successful inspection only confirms
+the check ran. It does not publish or backfill history. This step receives no R2 keys.
+Leave the field empty for the normal live publisher. The scheduled dispatcher needs no changes.
+
+- `l1b_missing_warning`, `l1b_geolocation_warning` and `l1b_radiometric_warning` describe upstream inputs.
+- `truncated_flashes` is a list of individual flash indices whose duration reached the product limit
+  ([EUMETSAT LI L2 guide, page 39](https://user.eumetsat.int/s3/eup-strapi-media/MTG_LI_Level_2_data_guide_Appendices_5967c5a472.pdf#page=39)).
+  The current gate conservatively rejects even one such flag anywhere on the full disk.
+- Unexpected flags, invalid archives, invalid preview scope and incorrect time windows must not replace the live index.

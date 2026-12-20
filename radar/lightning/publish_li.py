@@ -6,11 +6,12 @@ import json
 import logging
 import os
 import re
+import sys
 import time
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-from decode import decode, iso, REGION, require
+from decode import decode, iso, REGION, WARNINGS, require
 
 COLLECTION = "EO:EUM:DAT:0691"
 CATALOG = "https://api.eumetsat.int/data/search-products/2.0.0/os?pi=" + COLLECTION + "&format=json&c=6"
@@ -116,6 +117,29 @@ class Weather:
         self.s3.put_object(Bucket=BUCKET, Key=name, Body=data, ContentType="application/json", **condition)
 
 
+class QualityError(ValueError):
+    """Report only known flag names. Never interpolate upstream text into workflow logs."""
+
+    def __init__(self, flags, end):
+        names = [name for name in (*WARNINGS, "truncated_flashes") if name in flags]
+        if len(names) != len(flags):
+            names.append("unknown_flag")
+        self.reasons = ",".join(names) or "unknown_flag"
+        self.window = iso(end)
+        super().__init__("degraded input")
+
+
+def checked_snapshot(product, end, fetch):
+    doc = decode(BytesIO(fetch(product)))
+    require(stamp(doc["windowEnd"]) == end and stamp(doc["windowStart"]) == end - 600, "wrong window")
+    require(doc["platform"] == product.split("IMG+SAT,")[1].split("+")[0], "wrong platform")
+    require(doc["bbox"] == list(REGION) and doc["previewOnly"] is True, "invalid preview scope")
+    if doc["warnings"]:
+        raise QualityError(doc["warnings"], end)
+    require(doc["state"] == ("detections" if doc["flashes"] else "no_detections"), "invalid preview state")
+    return doc
+
+
 def publish(store, candidate, fetch=download, clock=time.time):
     end, updated, product = candidate
     existing, etag = store.get(INDEX)
@@ -125,10 +149,7 @@ def publish(store, candidate, fetch=download, clock=time.time):
         prior = (stamp(previous["windowEnd"]), stamp(previous["catalogUpdatedAt"]))
         if (end, updated) <= prior:
             return "already published"
-    doc = decode(BytesIO(fetch(product)))
-    require(stamp(doc["windowEnd"]) == end and stamp(doc["windowStart"]) == end - 600, "wrong window")
-    require(doc["platform"] == product.split("IMG+SAT,")[1].split("+")[0], "wrong platform")
-    require(doc["bbox"] == list(REGION) and doc["previewOnly"] and not doc["warnings"], "degraded input")
+    doc = checked_snapshot(product, end, fetch)
     data = encode(doc)
     require(len(data) <= MAX_BODY, "regional payload too large")
     path = key(data)
@@ -159,16 +180,41 @@ def publish(store, candidate, fetch=download, clock=time.time):
     return f"verified {doc['windowEnd']} regional={frame['count']} frames={len(frames)} gaps={len(gaps)}"
 
 
+def inspect_product(product, fetch=download):
+    match = ID.fullmatch(product)
+    require(match is not None, "invalid product ID")
+    start, end = [datetime.strptime(s, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).timestamp()
+                  for s in match.groups()]
+    require(end - start == 600, "wrong window")
+    try:
+        checked_snapshot(product, end, fetch)
+    except QualityError as exc:
+        return f"::warning title=LI inspection::Rejected {exc.window} flags={exc.reasons}. Read-only."
+    return f"LI inspection: {iso(end)} passed quality checks. Read-only."
+
+
+def run(args):
+    if args == ["--inspect"]:
+        return inspect_product(os.getenv("LI_INSPECT_PRODUCT", ""))
+    require(not args and not os.getenv("LI_INSPECT_PRODUCT"), "invalid mode")
+    return publish(Weather(), discover())
+
+
 if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
     try:
         require(os.getenv("LI_DEV") == "true", "disabled")
         require(bool(os.getenv("EUMDAC_USER") and os.getenv("EUMDAC_PW")), "missing credentials")
-        print(publish(Weather(), discover()))
+        print(run(sys.argv[1:]))
+    except QualityError as exc:
+        print(f"::error title=LI quality gate::Rejected {exc.window} flags={exc.reasons}. "
+              "No frame or manifest written. Check the age of the last verified observation.")
+        raise SystemExit(1) from None
     except Exception as exc:
         # Never print an upstream exception, URL, credentials or response body in public logs.
         safe = str(exc) if type(exc) in (RuntimeError, ValueError) and str(exc) in (
-            "missing credentials", "disabled", "degraded input", "expired cycle",
+            "missing credentials", "disabled", "invalid preview scope", "invalid preview state", "expired cycle",
+            "invalid mode", "invalid product ID", "wrong window", "wrong platform",
             "no complete current cycle", "readback mismatch", "index readback mismatch",
             "rate limited, defer to next cycle") else type(exc).__name__
         raise SystemExit("LI publication failed: " + safe) from None

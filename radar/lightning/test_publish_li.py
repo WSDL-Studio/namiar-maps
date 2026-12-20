@@ -87,6 +87,38 @@ class Publish(unittest.TestCase):
             self.publish(package(warn).getvalue())
         self.assertFalse(self.store.items)
 
+    def test_flagged_successor_does_not_change_previous_frame_or_index(self):
+        self.publish()
+        original = self.store.items.copy()
+        for flag in (*p.WARNINGS, "truncated_flashes"):
+            def warn(f, name):
+                if name != BODY:
+                    return
+                if flag == "truncated_flashes":
+                    del f[flag]
+                    f[flag] = [1]
+                else:
+                    f[flag][()] = 1
+
+            with self.subTest(flag=flag), self.assertRaises(p.QualityError) as rejected:
+                p.publish(self.store, (END, END+41, PID), lambda _: package(warn).getvalue(), lambda: NOW)
+            self.assertEqual(rejected.exception.reasons, flag)
+            self.assertEqual(rejected.exception.window, p.iso(END))
+            self.assertEqual(self.store.items, original)
+
+    def test_quality_message_is_allowlisted(self):
+        error = p.QualityError(["l1b_missing_warning", "unsafe\n::error::text"], END)
+        self.assertEqual(error.reasons, "l1b_missing_warning,unknown_flag")
+
+    def test_invalid_scope_and_state_are_not_classified_as_source_warnings(self):
+        for change in (dict(previewOnly=False), dict(bbox=[]), dict(state="degraded")):
+            doc = p.decode(package())
+            doc.update(change)
+            with self.subTest(change=change), patch.object(p, "decode", return_value=doc):
+                with self.assertRaisesRegex(ValueError, "invalid preview"):
+                    self.publish()
+            self.assertFalse(self.store.items)
+
     def test_failed_readback_preserves_index(self):
         with patch.object(self.store, "get", return_value=(None, None)):
             with self.assertRaisesRegex(ValueError, "readback"):
@@ -100,10 +132,37 @@ class Publish(unittest.TestCase):
         self.publish()
         self.assertEqual(len(json.loads(self.store.items[p.INDEX])["frames"]), 1)
         with patch.object(p, "decode", return_value=dict(doc, windowEnd=p.iso(END+1200),
-                          windowStart=p.iso(END+600), flashes=[])):
+                          windowStart=p.iso(END+600), flashes=[], state="no_detections")):
             self.cycle = END+1200, END+1230, PID
             self.publish(when=NOW+1200)
         self.assertEqual(json.loads(self.store.items[p.INDEX])["gapsBefore"], [p.iso(END+600)])
+
+    def test_inspection_is_read_only_even_on_missing_or_malformed_input(self):
+        with patch.object(p, "Weather", side_effect=AssertionError("unexpected R2 access")), \
+                patch.object(p, "discover", side_effect=AssertionError("unexpected discovery")):
+            for bad in ("", "other", PID + ".zip", PID + "\n", PID.replace("224003_", "224004_")):
+                with self.subTest(bad=bad), patch.dict(p.os.environ, LI_INSPECT_PRODUCT=bad):
+                    with self.assertRaises(ValueError):
+                        p.run(["--inspect"])
+            with patch.dict(p.os.environ, LI_INSPECT_PRODUCT=PID):
+                with self.assertRaisesRegex(ValueError, "invalid mode"):
+                    p.run([])
+                with patch.object(p, "inspect_product", return_value="checked") as inspect:
+                    self.assertEqual(p.run(["--inspect"]), "checked")
+                    inspect.assert_called_once_with(PID)
+
+    def test_inspection_reports_only_safe_metadata(self):
+        def warn(f, name):
+            if name == BODY:
+                f["l1b_radiometric_warning"][()] = 1
+
+        clean = p.inspect_product(PID, lambda _: package().getvalue())
+        self.assertIn("passed quality checks", clean)
+        self.assertEqual(p.inspect_product(PID, lambda _: package(warn).getvalue()),
+                         f"::warning title=LI inspection::Rejected {p.iso(END)} "
+                         "flags=l1b_radiometric_warning. Read-only.")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            p.inspect_product(PID, lambda _: package(corrupt=True).getvalue())
 
     def test_sdk_v2(self):
         from eumdac import DataStore
