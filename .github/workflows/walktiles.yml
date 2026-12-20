@@ -1,13 +1,13 @@
-name: Kafle tras (silnik MudNav)
+name: Walk graph tiles (Namiar routing)
 
-# Graf dróg pieszych w kaflach 0,5° (tools/walktiles.py) dla Polski, Czech i Słowacji – miasta, lasy i góry.
-# Aplikacja pobiera kafle swoich map i dociąga brakujące w trakcie liczenia trasy. Kafle *.mnwt trafiają do niezmiennego
-# wydania „walk-tiles-<numer przebiegu>” (jak mapy do maps-<przebieg>), a w wydaniu „walk-tiles” leży tylko katalog
-# walk-tiles.json z adresem każdego kafla – aplikacja nie zobaczy kafla, którego suma nie zgadza się z katalogiem.
+# Build 0.5-degree walk graph tiles for Poland, Czechia and Slovakia with tools/walktiles.py.
+# Namiar downloads the tiles for installed maps and fetches missing tiles while routing.
+# Each walk-tiles-<run> release has immutable .mnwt URLs. Only the walk-tiles release holds
+# the current walk-tiles.json catalogue, so clients can verify each tile against its checksum.
 on:
   workflow_dispatch:
   schedule:
-    # Co tydzień (wtorek) – świeże szlaki i zamknięcia dla silnika MudNav (plan: docs/SILNIK.md w namiar).
+    # Refresh trails and closures every Tuesday. See docs/SILNIK.md in Namiar.
     - cron: "17 3 * * 2"
 
 permissions:
@@ -38,29 +38,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pasy szerokości (wyrównane do 0,5°) – każdy osobnym zadaniem, równolegle.
+        # Build latitude bands in parallel, aligned to the 0.5-degree tile grid.
         band: ["47.5,49.5", "49.5,51.0", "51.0,52.5", "52.5,55.0"]
     steps:
       - uses: actions/checkout@v4
-      - name: Narzędzia
+      - name: Set up map tools
         uses: ./.github/actions/map-tools
       - uses: actions/download-artifact@v4
         with:
           pattern: osm-*
           merge-multiple: true
-      - name: Kafle pasa ${{ matrix.band }}
+      - name: Build tiles for band ${{ matrix.band }}
         run: |
           export PS4='+ $(date -u +%H:%M:%S) '
           set -x
           IFS=, read S N <<< "${{ matrix.band }}"
           W=12.0; E=24.5
-          # Margines: drogi przecinające brzeg pasa muszą być całe (węzły brzegowe kafli).
+          # Include complete ways at the edges of the band to preserve shared tile nodes.
           bs=$(python3 -c "print($S-0.05)"); bn=$(python3 -c "print($N+0.05)")
           for c in poland czech-republic slovakia; do
             osmium extract -b "$W,$bs,$E,$bn" -s complete_ways "$c.osm.pbf" -o "band-$c.osm.pbf" --overwrite
             rm "$c.osm.pbf"
           done
-          # Kraje pobrane o różnych porach – apply-changes zostawia najnowszą wersję obiektów z pogranicza.
+          # The extracts may have different dates. Keep the latest version of each cross-border feature.
           osmium apply-changes band-poland.osm.pbf band-czech-republic.osm.pbf band-slovakia.osm.pbf -o band.osm.pbf
           rm band-*.osm.pbf
           mkdir -p tiles
@@ -89,34 +89,34 @@ jobs:
           pattern: walktiles-*
           path: tiles
           merge-multiple: true
-      - name: Data wydania
+      - name: Set the release date
         id: d
         run: echo "today=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-      - name: Wydanie wersji „walk-tiles-<przebieg>” (niezmienne adresy kafli)
+      - name: Publish versioned tiles at immutable URLs
         uses: ./.github/actions/release-upload
         with:
           tag: walk-tiles-${{ github.run_number }}
-          title: "Kafle tras ${{ steps.d.outputs.today }} (walk-tiles-${{ github.run_number }})"
-          notes: "Jedna wersja kafli grafu dróg pieszych (PL, CZ, SK) – katalog walk-tiles.json wskazuje te adresy, więc kafel zawsze pasuje do sumy kontrolnej. Usuwana po 14 dniach. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
+          title: "Walk graph tiles ${{ steps.d.outputs.today }} (walk-tiles-${{ github.run_number }})"
+          notes: "Versioned walking graph tiles for Poland, Czechia and Slovakia. The catalogue links to these files by URL and checksum. Retained for at least 14 days. Data © OpenStreetMap contributors, ODbL. Elevation from SRTM."
           files: tiles/*.mnwt
-      - name: Katalog walk-tiles.json
-        # Katalog dopiero, gdy wszystkie kafle są w wydaniu wersji; jego wpisy mają pełny adres (pole url).
+      - name: Build walk-tiles.json
+        # Generate full URLs only after all tiles have been published.
         run: python3 tools/walktiles.py catalog tiles walk-tiles.json "https://github.com/${{ github.repository }}/releases/download/walk-tiles-${{ github.run_number }}"
-      - name: Wydanie „walk-tiles” (tylko katalog)
+      - name: Publish the walk-tiles catalogue
         uses: ./.github/actions/release-upload
         with:
           tag: walk-tiles
-          title: "Silnik tras MudNav – kafle grafu"
-          notes: "Katalog walk-tiles.json kafli grafu dróg pieszych (PL, CZ, SK) dla silnika tras MudNav – kafle w wydaniach walk-tiles-<przebieg>. Dane © współtwórcy OpenStreetMap, ODbL; wysokości SRTM."
+          title: "Namiar routing – walk graph tiles"
+          notes: "The walk-tiles.json catalogue links to Namiar walking graph tiles for Poland, Czechia and Slovakia in walk-tiles-<run> releases. Data © OpenStreetMap contributors, ODbL. Elevation from SRTM."
           files: walk-tiles.json
-      - name: Sprzątanie starych wersji
+      - name: Clean up old releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Zostają dwie najnowsze wersje i wszystko młodsze niż 14 dni (rozpoczęte pobierania mają czas się dokończyć).
+          # Keep the two newest releases and all releases less than 14 days old for active downloads.
           cutoff=$(date -u -d '14 days ago' +%s)
           gh release list --limit 200 --json tagName,createdAt -q '[.[] | select(.tagName | startswith("walk-tiles-"))] | sort_by(.createdAt) | reverse | .[2:] | .[] | "\(.tagName) \(.createdAt)"' | while read -r tag created; do
             [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ] || continue
-            echo "Usuwam $tag"
+            echo "Removing $tag"
             gh release delete "$tag" --cleanup-tag -y || true
           done

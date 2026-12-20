@@ -1,27 +1,29 @@
 #!/usr/bin/env python3
-"""Pliki warunków dla aplikacji MudNav: komunikaty lawinowe w postaci, którą aplikacja maluje na mapie.
+"""Legacy regional avalanche bulletin converter for Namiar.
 
-- conditions.json (kilka KB, co godzinę w sezonie): komunikaty – stopnie w strefach wysokości, problemy z wystawami,
-  ważność, wydawca i regiony EAWS, których dotyczą. Aplikacja pobiera go przy każdym uruchomieniu.
-- avalanche-regions.json (raz na jakiś czas): granice regionów EAWS (licencja CC0, regions.avalanches.org),
-  uproszczone do ~50 m – aplikacja koloruje stoki tylko w regionie wydawcy (TOPR nie opisuje słowackiej strony).
+The public conditions workflow checks release metadata only. Keep live provider requests
+disabled pending permission. This module is not a source of mock data.
 
-Źródła (rozeznanie 27.11.2026, docs/KOMUNIKATY_LAWINOWE.md w namiar):
-  TOPR  – lawiny.topr.pl/wp-content/uploads/caaml/caaml_pl_DATA.json (zapas: archiwum EAWS, PL-12)
-  HZS   – static.laviny.sk/bulletins/latest/SK_sk_CAAMLv6_2022.json (każdy biuletyn dla swoich mikroregionów SK-xx)
-  GOPR  – lawiny.gopr.pl/api/bulletins (Karkonosze PL-01, Babia Góra PL-02, Bieszczady PL-03; Pilsko, Pieniny,
-          Śnieżnik – komunikaty opisowe bez stopnia: tylko informacja i link, bez kopiowania treści)
-  HS ČR – czechia(): archiwum EAWS static.avalanche.report/eaws_bulletins/DATA/DATA-CZ.json (Krkonoše CZ-04, Jeseníky
-          CZ-06; sprawdzone 3.12.2026). Gotowe, ale NIE włączone w conditions.yml: warunki HS – użytek niekomercyjny;
-          flaga --czechia dopiero po zgodzie HS (mail: namiar docs/MAILE_SLUZBY_LAWINOWE.md §5).
-Pokazujemy tylko fakty (stopień, wysokości, wystawy, typ problemu, ważność) i zawsze źródło z linkiem – bez opisów.
+- conditions.json stores elevation bands, problems, aspects, validity, publisher and EAWS regions.
+- avalanche-regions.json stores EAWS boundaries (CC0, regions.avalanches.org), simplified to
+  about 50 m. Each bulletin covers only its issuer's territory.
 
-Użycie: python3 tools/conditions.py [--topr] [--slovakia] [--gopr] [--czechia] [--regions avalanche-regions.json]
-                                    [--keep-regions POPRZEDNI-avalanche-regions.json]
+Source notes from docs/KOMUNIKATY_LAWINOWE.md in Namiar (2026-11-27):
+  TOPR: lawiny.topr.pl/wp-content/uploads/caaml/caaml_pl_DATE.json, EAWS fallback PL-12.
+  HZS: static.laviny.sk/bulletins/latest/SK_sk_CAAMLv6_2022.json per SK microregion.
+  GOPR: lawiny.gopr.pl/api/bulletins for Karkonosze PL-01, Babia Góra PL-02 and Bieszczady PL-03.
+        Descriptive notices without a level for Pilsko, Pieniny and Śnieżnik use a link only.
+  HS ČR: czechia() reads static.avalanche.report/eaws_bulletins/DATE/DATE-CZ.json for
+         Krkonoše CZ-04 and Jeseníky CZ-06 (checked 2026-12-03). The non-commercial terms
+         require permission before enabling --czechia. See docs/MAILE_SLUZBY_LAWINOWE.md §5.
+
+Keep factual fields and source links only, without bulletin narratives.
+Usage: python3 tools/conditions.py [--topr] [--slovakia] [--gopr] [--czechia] [--regions avalanche-regions.json]
+                                    [--keep-regions previous-avalanche-regions.json]
                                     [--manual JSON [--region PL-12]] [--keep URL] conditions.json
-Kod wyjścia 1, gdy żadne z włączonych źródeł nie odpowiedziało (plik i tak powstaje – z komunikatem ręcznym i tym, co
-zostało z poprzedniego pliku); pole "sources" w conditions.json mówi, które źródło zawiodło.
-Format --manual (przykład): {"validUntil":"2026-11-27T20:00:00+01:00","levels":[{"level":2,"minM":1600},{"level":1,"maxM":1600}],
+If all requested sources fail, exit 1 after writing available manual and previous data.
+The sources field records individual failures.
+Example --manual value: {"validUntil":"2026-11-27T20:00:00+01:00","levels":[{"level":2,"minM":1600},{"level":1,"maxM":1600}],
   "problems":[{"type":"wind_slab","minM":"treeline","aspects":"all"}]}
 """
 import argparse, datetime as dt, json, sys
@@ -29,7 +31,7 @@ import argparse, datetime as dt, json, sys
 import border_snap
 from common import LEVELS, http_get, log, simplify  # noqa: F401 – LEVELS używa bulletin()
 
-UA = "MudNav-maps/1.0 (warunki dla aplikacji MudNav)"
+UA = "Namiar-maps/1.0 (Namiar conditions)"
 ASPECTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 TREELINE = {"PL-12": 1500, "PL-01": 1250, "PL-02": 1150, "PL-03": 1150, "CZ-04": 1250, "CZ-06": 1250}  # domyślnie 1500 (Tatry, Fatra)
 PROBLEMS = {  # typy EAWS → nazwy jak w komunikatach TOPR
