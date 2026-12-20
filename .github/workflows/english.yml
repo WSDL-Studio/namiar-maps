@@ -1,0 +1,30 @@
+name: English language review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: english-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  english:
+    name: English in changed code
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the proposed merge and its parents
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Test the language checker
+        run: python3 -I .github/check_english.py --self-test
+      - name: Review only the changes introduced by this pull request
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 -I .github/check_english.py HEAD^1 HEAD
