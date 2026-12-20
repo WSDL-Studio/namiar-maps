@@ -16,8 +16,11 @@ def test_step_file_names():
 def test_newest_complete_run():
     steps = [0, 1]
     full = [{"file": c.step_file("202612130000", h), "url": f"u{h}"} for h in steps]
+    assert c.newest_complete_run({0: full}, steps) is None  # The grid file is still missing.
+    full.append({"file": "202612130000_202612130000_lfff00000000c", "url": "grid"})
     partial = [{"file": c.step_file("202612130600", 0), "url": "x"}]
     older = [{"file": c.step_file("202612121800", h), "url": "y"} for h in steps]
+    older.append({"file": "202612121800_202612121800_lfff00000000c", "url": "grid"})
     stamp, files = c.newest_complete_run({0: full, 6: partial, 18: older}, steps)
     assert stamp == "202612130000" and files[c.step_file(stamp, 1)] == "u1"
     assert c.newest_complete_run({6: partial}, steps) is None

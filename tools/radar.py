@@ -30,6 +30,7 @@ import sys
 import zlib
 
 from common import http_get, log
+import imgw_http
 
 PRODUCT_LIST = "https://danepubliczne.imgw.pl/api/data/product/id/COMPO_SRI.comp.sri"
 UA = "Namiar-maps/1.0 (+https://github.com/WSDL-Studio/namiar-maps)"
@@ -274,11 +275,11 @@ def main(argv=None):
         except (ValueError, KeyError, IndexError) as ex:
             log("previous manifest unreadable, starting fresh:", ex)
     try:
-        listing = json.loads(http_get(PRODUCT_LIST, timeout=60, retries=3, ua=UA))
-    except Exception as ex:  # noqa: BLE001 – a dead source keeps the previous manifest, marked as failing
-        log("IMGW product list failed:", ex)
-        listing = []
-    wanted = wanted_stamps(listing if isinstance(listing, list) else [], a.hours)
+        listing = imgw_http.listing(PRODUCT_LIST, UA)
+    except Exception as ex:  # noqa: BLE001 – keep the previous publication and fail the run
+        log("IMGW product list failed, retaining the previous observation:", ex)
+        return 1
+    wanted = wanted_stamps(listing, a.hours)
     frames, grid = [], None
     pixels = {}
     for stamp, url in wanted:
@@ -306,8 +307,7 @@ def main(argv=None):
             continue
         try:
             h5 = os.path.join(a.out, f"{stamp}.h5")
-            with open(h5, "wb") as fh:
-                fh.write(http_get(url, timeout=60, retries=2, ua=UA))
+            imgw_http.download(url, h5, UA)
             values, what, where = read_odim(h5)
             os.remove(h5)
             candidate = grid_from_where(where)
@@ -319,13 +319,13 @@ def main(argv=None):
                 fh.write(png_grey(grid["width"], grid["height"], encoded))
             pixels[stamp] = encoded
             frames.append((stamp, name))
-        except GridMismatch:
+        except (GridMismatch, imgw_http.SourcePaused):
             raise
         except Exception as ex:  # noqa: BLE001 – one broken frame becomes a gap, not a failed run
             log("frame", stamp, "skipped:", ex)
-    status, reason = "ok", None
     if not frames:
-        status, reason = "unavailable", "IMGW radar composite not available"
+        log("No usable IMGW radar frames, retaining the previous observation")
+        return 1
     summed = None
     usable = [pixels[s] for s, _ in frames if s in pixels and grid and len(pixels[s]) == grid["width"] * grid["height"]]
     if usable:
@@ -333,13 +333,13 @@ def main(argv=None):
         with open(os.path.join(a.out, sum_name), "wb") as fh:
             fh.write(png_grey(grid["width"], grid["height"], accumulate(usable)))
         summed = (sum_name, len(usable))
-    doc = manifest(frames, grid, a.base_url, now_iso, status, reason, summed, a.hours)
+    doc = manifest(frames, grid, a.base_url, now_iso, "ok", None, summed, a.hours)
     with open(os.path.join(a.out, "weather-radar.json"), "w", encoding="utf-8") as fh:
         json.dump(doc, fh, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(a.out, "keep.txt"), "w") as fh:
         fh.write("\n".join([n for _, n in frames] + ([summed[0]] if summed else [])))
-    log(f"frames: {len(frames)} (including verified reused frames), newest: {frames[-1][0] if frames else '-'}")
-    return 0 if frames else 1
+    log(f"frames: {len(frames)} (including verified reused frames), newest: {frames[-1][0]}")
+    return 0
 
 
 if __name__ == "__main__":

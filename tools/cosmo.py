@@ -38,7 +38,8 @@ import os
 import struct
 import sys
 
-from common import http_get, log
+from common import log
+import imgw_http
 
 PRODUCT = "https://danepubliczne.imgw.pl/api/data/product/id/COSMO_HVD_{run:02d}_00"
 UA = "Namiar-maps/1.0 (+https://github.com/WSDL-Studio/namiar-maps)"
@@ -81,7 +82,9 @@ def newest_complete_run(listings, steps):
         files = {e.get("file"): e.get("url") for e in listing if isinstance(e, dict)}
         stamps = {f[:12] for f in files if f and len(f) > 12 and f[:12].isdigit()}
         for stamp in stamps:
-            if all(step_file(stamp, h) in files for h in steps) and (best is None or stamp > best[0]):
+            if not files.get(f"{stamp}_{stamp}_lfff00000000c"):
+                continue
+            if all(files.get(step_file(stamp, h)) for h in steps) and (best is None or stamp > best[0]):
                 best = (stamp, files)
     return best
 
@@ -226,8 +229,7 @@ def previous_run(path):
 
 
 def download(url, path):
-    with open(path, "wb") as fh:
-        fh.write(http_get(url, timeout=600, retries=3, ua=UA, delay=20))
+    imgw_http.download(url, path, UA, large=True)
 
 
 def main(argv=None):
@@ -239,14 +241,17 @@ def main(argv=None):
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     steps = parse_steps(a.steps)
-    boxes = range_boxes(json.load(open(a.maps, encoding="utf-8")))
+    with open(a.maps, encoding="utf-8") as file:
+        boxes = range_boxes(json.load(file))
     if not boxes:
         log("no ranges in maps.json")
         return 1
     listings = {}
     for run in RUNS:
         try:
-            listings[run] = json.loads(http_get(PRODUCT.format(run=run), timeout=60, retries=3, ua=UA))
+            listings[run] = imgw_http.listing(PRODUCT.format(run=run), UA)
+        except imgw_http.SourcePaused:
+            raise
         except Exception as ex:  # noqa: BLE001 – the other runs may still be complete
             log("listing", run, "failed:", ex)
     best = newest_complete_run(listings, steps)
@@ -254,7 +259,11 @@ def main(argv=None):
         log("no complete COSMO run")
         return 1
     stamp, files = best
-    if a.previous and previous_run(a.previous) == stamp:
+    previous = previous_run(a.previous) if a.previous else None
+    if previous and stamp < previous:
+        log(f"Refusing older COSMO cycle {stamp} before downloading GRIB files (published {previous})")
+        return 1
+    if previous == stamp:
         log("run", stamp, "already published")
         return 0
     log("run", stamp)

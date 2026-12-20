@@ -31,6 +31,9 @@ on:
       - "!tools/wiki_texts.py"
       - "!tools/powiaty.py"
       - "!tools/publish-radar.mjs"
+      - "!tools/radar.py"
+      - "!tools/cosmo.py"
+      - "!tools/imgw_http.py"
       - "!tools/tests/**"
 
 permissions:
