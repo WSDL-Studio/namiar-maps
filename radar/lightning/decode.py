@@ -79,7 +79,25 @@ def packed(f, name, n, units=None):
     return raw.astype(np.float64) * scale + offset
 
 
-def decode(path, bbox=REGION):
+def truncation_scope(indices, selected):
+    """Classify full-disk truncations without assuming a zero- or one-based index."""
+    n = selected.size
+    if (indices.dtype.kind != "u" or indices.dtype.itemsize != 2 or not 0 < indices.size <= n
+            or n > 65535 or any(attr in indices.attrs for attr in
+                                ("_FillValue", "missing_value", "scale_factor", "add_offset"))
+            or indices.attrs.get("long_name") != b"Truncated flash indices"):
+        return "unknown"
+    rows = indices[:].astype(np.int64)
+    # Require both indexing conventions to be valid. Reject endpoints rather than
+    # inferring a convention from an unexpected sentinel or out-of-range value.
+    if rows.min() < 1 or rows.max() >= n or np.unique(rows).size != rows.size:
+        return "unknown"
+    if selected[rows].any() or selected[rows - 1].any():
+        return "possible_regional"
+    return "outside"
+
+
+def decode(path, bbox=REGION, *, assess_truncation=False):
     west, south, east, north = bbox
     require(-180 <= west < east <= 180 and -90 <= south < north <= 90, "invalid bounding box")
     files = read_archive(path)
@@ -96,7 +114,8 @@ def decode(path, bbox=REGION):
         require(end - start == 600, "unexpected product duration")
         platform = f.attrs["platform"].decode("ascii")
         warnings = [key for key in WARNINGS if field(f, key, ())[()] != 0]
-        if field(f, "truncated_flashes").size:
+        truncated = field(f, "truncated_flashes")
+        if truncated.size:
             warnings.append("truncated_flashes")
         n = field(f, "flash_id").size
         require(n <= MAX_FLASHES, "too many flashes")
@@ -121,7 +140,7 @@ def decode(path, bbox=REGION):
                 for i in np.flatnonzero(selected)]
         rows.sort(key=lambda row: (row['observedAt'], row['id']))
         year = datetime.fromtimestamp(stamp(trailer, "date_created"), UTC).year
-        return {
+        result = {
             "previewOnly": True, "source": "EO:EUM:DAT:0691", "platform": platform,
             "sourceUrl": "https://data.eumetsat.int/product/EO:EUM:DAT:0691",
             "attribution": f"Contains modified EUMETSAT Meteosat data {year}",
@@ -133,6 +152,9 @@ def decode(path, bbox=REGION):
             "state": "degraded" if warnings else "detections" if rows else "no_detections",
             "sourceCount": n, "flashes": rows,
         }
+        if assess_truncation and truncated.size:
+            result["truncationScope"] = truncation_scope(truncated, selected)
+        return result
 
 
 if __name__ == "__main__":

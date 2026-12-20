@@ -120,27 +120,37 @@ class Weather:
 class QualityError(ValueError):
     """Report only known flag names. Never interpolate upstream text into workflow logs."""
 
-    def __init__(self, flags, end):
+    def __init__(self, flags, end, scope=None):
         names = [name for name in (*WARNINGS, "truncated_flashes") if name in flags]
         if len(names) != len(flags):
             names.append("unknown_flag")
         self.reasons = ",".join(names) or "unknown_flag"
+        if "truncated_flashes" in names:
+            safe = scope if scope in ("unknown", "possible_regional", "outside") else "unknown"
+            self.reasons += f" scope={safe}"
         self.window = iso(end)
         super().__init__("degraded input")
 
 
-def checked_snapshot(product, end, fetch):
-    doc = decode(BytesIO(fetch(product)))
+def checked_snapshot(product, end, fetch, *, allow_outside=False):
+    doc = decode(BytesIO(fetch(product)), assess_truncation=True)
+    scope = doc.pop("truncationScope", None)
     require(stamp(doc["windowEnd"]) == end and stamp(doc["windowStart"]) == end - 600, "wrong window")
     require(doc["platform"] == product.split("IMG+SAT,")[1].split("+")[0], "wrong platform")
     require(doc["bbox"] == list(REGION) and doc["previewOnly"] is True, "invalid preview scope")
     if doc["warnings"]:
-        raise QualityError(doc["warnings"], end)
+        require(doc["state"] == "degraded", "invalid preview state")
+        if not (allow_outside and scope == "outside" and doc["warnings"] == ["truncated_flashes"]):
+            raise QualityError(doc["warnings"], end, scope)
+        # No selected row is truncated under either possible index convention.
+        doc["warnings"] = []
+        doc["state"] = "detections" if doc["flashes"] else "no_detections"
+        print(f"LI regional check {iso(end)}: truncated_flashes outside selection only")
     require(doc["state"] == ("detections" if doc["flashes"] else "no_detections"), "invalid preview state")
     return doc
 
 
-def publish(store, candidate, fetch=download, clock=time.time):
+def publish(store, candidate, fetch=download, clock=time.time, *, allow_outside=False):
     end, updated, product = candidate
     existing, etag = store.get(INDEX)
     previous = json.loads(existing) if existing else None
@@ -149,7 +159,7 @@ def publish(store, candidate, fetch=download, clock=time.time):
         prior = (stamp(previous["windowEnd"]), stamp(previous["catalogUpdatedAt"]))
         if (end, updated) <= prior:
             return "already published"
-    doc = checked_snapshot(product, end, fetch)
+    doc = checked_snapshot(product, end, fetch, allow_outside=allow_outside)
     data = encode(doc)
     require(len(data) <= MAX_BODY, "regional payload too large")
     path = key(data)
@@ -197,7 +207,7 @@ def run(args):
     if args == ["--inspect"]:
         return inspect_product(os.getenv("LI_INSPECT_PRODUCT", ""))
     require(not args and not os.getenv("LI_INSPECT_PRODUCT"), "invalid mode")
-    return publish(Weather(), discover())
+    return publish(Weather(), discover(), allow_outside=os.getenv("LI_REGIONAL_TRUNCATION_DEV") == "true")
 
 
 if __name__ == "__main__":

@@ -54,5 +54,23 @@ Leave the field empty for the normal live publisher. The scheduled dispatcher ne
 - `l1b_missing_warning`, `l1b_geolocation_warning` and `l1b_radiometric_warning` describe upstream inputs.
 - `truncated_flashes` is a list of individual flash indices whose duration reached the product limit
   ([EUMETSAT LI L2 guide, page 39](https://user.eumetsat.int/s3/eup-strapi-media/MTG_LI_Level_2_data_guide_Appendices_5967c5a472.pdf#page=39)).
-  The current gate conservatively rejects even one such flag anywhere on the full disk.
+  The default gate conservatively rejects even one such flag anywhere on the full disk.
 - Unexpected flags, invalid archives, invalid preview scope and incorrect time windows must not replace the live index.
+
+## Regional truncation check (DEV, disabled by default)
+
+Inspection always uses the strict full-disk gate. For a truncated cycle it also reports a scope.
+The product guide documents indices, but does not state their base. Check both row i and row i−1
+in the original full-disk order, before geographic filtering or sorting. The check concerns recorded
+flash coordinates only. It cannot certify storm extent, sensor coverage or safety.
+
+- `possible_regional` means at least one candidate row is inside the inclusive region.
+- `unknown` includes ambiguous endpoints, duplicate indices and unsupported encoding.
+- `outside` means neither interpretation selects a regional row for any flagged index.
+
+Replay the 2026-12-20 16:20:03 UTC product and neighbouring windows with `inspect_product` before rollout.
+Only after review, set the Actions variable `LI_REGIONAL_TRUNCATION_DEV` to exactly `true` for the live DEV job
+to accept `outside` as the sole exception. No L1b warning can be waived. The publisher logs the exception,
+retains the original selected rows and timestamps, and keeps `coverageVerified=false`. The offline decoder
+continues to report the original warning. Unset the variable or set it to `false` to restore the full-disk gate
+on the next dispatch. No historical observation is written by inspection or backfilled by this switch.
