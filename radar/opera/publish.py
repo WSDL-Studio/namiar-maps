@@ -113,8 +113,9 @@ def previous(doc, now):
     return result
 
 
-def publish(store, now, listing=discover, convert=render, batch=3, clock=None, after=None):
+def publish(store, now, listing=discover, convert=render, batch=3, clock=None, after=None, metrics=None):
     """Validate all inputs before writes. The only mutable key is swapped last with CAS."""
+    started = time.monotonic()
     raw, etag = store.read(INDEX)
     old = previous(json.loads(raw) if raw is not None else None, now)
     scans = listing(now)
@@ -130,6 +131,7 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None, a
         if after:
             after(raw)
         return "unchanged"
+    conversion = time.monotonic()
     blobs = {}
     for t in pending[:batch]:
         png = convert(t, scans[t])
@@ -140,8 +142,10 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None, a
                        sourceETag=scans[t][1])
     frames = [kept[t] for t in sorted(kept)]
     previous(manifest(frames, now), now)
+    upload = time.monotonic()
     for path, data in blobs.items():
         store.ensure(path, data)
+    verification = time.monotonic()
     # Verify even the reused part of the window before advancing the pointer.
     def verify(item):
         path, sha = item
@@ -156,7 +160,19 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None, a
     finish = clock() if clock else now
     c.require(now <= finish and (finish-latest).total_seconds() <= LAG, "stale before commit")
     doc = manifest(frames, finish)
+    committing = time.monotonic()
     store.commit(encode(doc), etag)
+    if metrics is not None:
+        end = time.monotonic()
+        metrics.update(
+            index_read_ms=round((conversion - started) * 1000),
+            conversion_ms=round((upload - conversion) * 1000),
+            upload_ms=round((verification - upload) * 1000),
+            verify_ms=round((committing - verification) * 1000),
+            commit_ms=round((end - committing) * 1000),
+            scan_age_at_commit_s=round((finish - latest).total_seconds() + end - committing, 2),
+            converted=len(pending[:batch]),
+        )
     if after and raw:
         after(raw)
     return f'{doc["revision"]} {len(frames)}/36 latest={latest.strftime(ISO)}'
@@ -235,7 +251,7 @@ def utcnow():
     return dt.datetime.now(UTC).replace(microsecond=0)
 
 
-def await_scan(listing=discover, clock=utcnow, sleep=time.sleep):
+def await_scan(listing=discover, clock=utcnow, sleep=time.sleep, metrics=None):
     """Wait only for the selected cycle. Current 5-minute jobs usually need just one list."""
     start = clock()
     # Target the most recent five-minute scan at least four minutes old.
@@ -258,10 +274,15 @@ def await_scan(listing=discover, clock=utcnow, sleep=time.sleep):
         now = clock()
         if calls and (now - target).total_seconds() > offsets[-1] + 2:
             break
+        if metrics is not None and not calls:
+            metrics["first_listing_age_s"] = round((now - target).total_seconds(), 2)
         scans = listing(now)
         calls += 1
         if scans and max(scans) >= target:
             break
+    if metrics is not None:
+        metrics["last_listing_age_s"] = round((clock() - target).total_seconds(), 2)
+        metrics["listings"] = calls
     latest = max(scans).strftime(ISO) if scans else 'missing'
     print(f"OPERA target={target.strftime(ISO)} latest={latest} listings={calls}", flush=True)
     if not scans or max(scans) < target:
@@ -287,8 +308,13 @@ if __name__ == "__main__":
         started = time.monotonic()
         try:
             if args.r2_dev and not args.loop:
-                scans = await_scan()
-                result = publish(store, utcnow(), listing=lambda _: scans, clock=utcnow, after=retention)
+                metrics = {}
+                try:
+                    scans = await_scan(metrics=metrics)
+                    result = publish(store, utcnow(), listing=lambda _: scans, clock=utcnow,
+                                     after=retention, metrics=metrics)
+                finally:
+                    print("OPERA_TIMING " + json.dumps(metrics, sort_keys=True), flush=True)
             else:
                 result = publish(store, utcnow(), clock=utcnow, after=retention if args.r2_dev else None)
             print(utcnow(), result, flush=True)
