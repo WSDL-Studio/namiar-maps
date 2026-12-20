@@ -56,10 +56,10 @@
 
 <!-- ======================= POLSKI ======================= -->
 <section id="pl" lang="pl" class="on">
-<p class="meta">Wersja z 30 listopada 2026 · dotyczy aplikacji Namiar na Androida (dawniej MudNav) oraz stron <code>wsdl-studio.github.io/namiar-maps/</code>.</p>
+<p class="meta">Wersja z 20 grudnia 2026 · dotyczy aplikacji Namiar na Androida (dawniej MudNav) oraz stron <code>wsdl-studio.github.io/namiar-maps/</code>.</p>
 
 <div class="box">
-  <p><b>W skrócie.</b> Namiar nie ma kont, reklam ani statystyk. Nie mamy własnego serwera, na który aplikacja wysyłałaby Twoje dane. Pozycja GPS służy do nawigacji w telefonie i <b>nie jest przez aplikację nigdzie wysyłana</b>, chyba że sam wyślesz ją komuś (Namiar, SOS, GPX) albo zgłosisz błąd szlaku. Niektóre funkcje korzystają z publicznych usług (pogoda, wyszukiwarka, mapy online) – lista w punkcie 4.</p>
+  <p><b>W skrócie.</b> Namiar nie ma kont, reklam ani statystyk. Nie mamy własnego serwera, na który aplikacja wysyłałaby Twoje dane. Pozycja GPS służy do nawigacji w telefonie i <b>nie jest przez aplikację nigdzie wysyłana</b>, chyba że sam wyślesz ją komuś (Namiar, SOS, GPX) albo zgłosisz błąd szlaku. Niektóre funkcje korzystają z publicznych usług (pogoda, wyszukiwarka, opisy obiektów) – lista w punkcie 4.</p>
 </div>
 
 <nav class="toc" aria-label="Spis treści">
@@ -95,7 +95,7 @@
   <li><b>Do czego:</b> kropka na mapie, prowadzenie po trasie, nagrywanie śladu, odległość i kierunek do celu, numery alarmowe i opis miejsca w SOS, wyznaczanie wysokości i okolicy.</li>
   <li><b>Gdzie jest przetwarzana:</b> w telefonie. Aplikacja <b>nie wysyła Twojej pozycji</b> na żaden serwer administratora, a w żadnym miejscu nie buduje profilu ani historii ruchu.</li>
   <li><b>Usługa pierwszoplanowa:</b> gdy włączysz <b>prowadzenie</b> albo <b>nagrywanie śladu</b>, Namiar uruchamia usługę pierwszoplanową typu „lokalizacja”, żeby GPS działał także po wygaszeniu ekranu lub przełączeniu na inną aplikację. Przez cały ten czas widać stałe powiadomienie z przyciskiem „Zakończ”. Usługa kończy się po zakończeniu prowadzenia/nagrywania.</li>
-  <li><b>Pośrednio poza telefon</b> trafia jedynie przybliżony obszar w zapytaniach do usług z punktu 4 (np. punkty trasy do prognozy pogody, środek mapy zaokrąglony do ok. 1 km przy wyszukiwaniu, numery kafli mapy online) – wyłącznie tam, gdzie opisano.</li>
+  <li><b>Pośrednio poza telefon</b> trafia jedynie przybliżony obszar w zapytaniach do usług z punktu 4 (np. punkty trasy do prognozy pogody, środek mapy zaokrąglony do ok. 1 km przy wyszukiwaniu) – wyłącznie tam, gdzie opisano.</li>
   <li>Możesz cofnąć zgodę w ustawieniach Androida; mapa i planowanie działają dalej bez GPS.</li>
 </ul>
 </div>
@@ -106,17 +106,16 @@
 <div class="tw"><table>
 <thead><tr><th>Usługa</th><th>Co otrzymuje</th><th>Kiedy</th></tr></thead>
 <tbody>
-<tr><td><a href="https://open-meteo.com/en/terms">Open-Meteo</a> (api.open-meteo.com)</td><td>Współrzędne punktów wzdłuż trasy (5 miejsc po przecinku) – do prognozy pogody</td><td>Po zaplanowaniu trasy; w czasie prowadzenia ok. co 45 min (ostrzeżenia pogodowe, domyślnie włączone; dotyczą dalszej części trasy), tylko gdy jest internet</td></tr>
+<tr><td><a href="https://api.met.no/doc/TermsOfService">MET Norway</a> (api.met.no)</td><td>Współrzędne punktów wzdłuż trasy (4 miejsca po przecinku, ok. 10 m) i ich wysokość – do prognozy pogody</td><td>Po zaplanowaniu trasy; w czasie prowadzenia ok. co 45 min (ostrzeżenia pogodowe, domyślnie włączone; dotyczą dalszej części trasy), tylko gdy jest internet</td></tr>
 <tr><td><a href="https://www.komoot.com/privacy">Photon / Komoot</a> (photon.komoot.io)</td><td>Wpisany tekst wyszukiwania; środek mapy zaokrąglony do 0,01° (ok. 1 km) jako wskazówka, co jest „blisko”</td><td>Przy wyszukiwaniu miejsca</td></tr>
-<tr><td><a href="https://o-seznam.cz/ochranaudaju/">Mapy.com / Seznam.cz</a> (api.mapy.com)</td><td>Tekst wyszukiwania, środek mapy (0,01°), Twój klucz API; numery kafli, jeśli wybierzesz warstwę „Mapy.com turystyczna”</td><td>Tylko jeśli sam wpiszesz własny klucz API w Ustawieniach</td></tr>
+<tr><td><a href="https://o-seznam.cz/ochranaudaju/">Mapy.com / Seznam.cz</a> (api.mapy.com)</td><td>Tekst wyszukiwania, środek mapy (0,01°), Twój klucz API</td><td>Tylko jeśli sam wpiszesz własny klucz API w Ustawieniach</td></tr>
 <tr><td>Overpass API (<a href="https://overpass-api.de/">overpass-api.de</a>, <a href="https://kumi.systems/">overpass.kumi.systems</a>) – dane <a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a></td><td>Prostokąt widocznej części mapy (poza Polską, Czechami i Słowacją, gdzie baza jest w telefonie) lub identyfikator obiektu</td><td>Przy przeglądaniu mapy poza obsługiwanymi krajami i otwieraniu karty obiektu spoza bazy</td></tr>
 <tr><td><a href="https://foundation.wikimedia.org/wiki/Policy:Privacy_policy">Wikipedia i Wikimedia Commons</a></td><td>Tytuł artykułu; współrzędne wybranego obiektu (do zdjęć z okolicy); pobranie obrazów</td><td>Po otwarciu karty obiektu (opis i zdjęcia)</td></tr>
-<tr><td>Serwery kafli map online: <a href="https://opentopomap.org/about">OpenTopoMap</a> (domyślna warstwa „Topograficzna”), <a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>, <a href="https://waymarkedtrails.org/">Waymarked Trails</a> (nakładka szlaków), Mapy.com</td><td>Numery kafli (czyli przybliżony oglądany obszar i przybliżenie)</td><td>Gdy mapa online jest widoczna; nie dotyczy map pobranych na telefon</td></tr>
-<tr><td><a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> (github.com – wydania repozytorium <code>mudnav-maps</code>; GitHub Pages)</td><td>Tylko adres IP i nazwa pliku: mapy offline, kafle tras, baza obiektów i szlaków, komunikaty bezpieczeństwa i lawinowe, zamknięcia szlaków</td><td>Automatycznie: baza obiektów (co ok. 12 h), komunikaty i zamknięcia (co ok. 20 min–20 h); mapy i kafle – gdy je pobierzesz lub planujesz trasę w nowym rejonie</td></tr>
-<tr><td><a href="https://www.laviny.sk/">laviny.sk</a> (static.laviny.sk)</td><td>Tylko adres IP i dzień komunikatu</td><td>Gdy planowana trasa przechodzi przez słowackie pasmo lawinowe w sezonie zimowym</td></tr>
+<tr><td><a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> (github.com – wydania repozytorium <code>namiar-maps</code>; GitHub Pages)</td><td>Tylko adres IP i nazwa pliku: mapy offline, kafle tras, baza obiektów i szlaków, opisy z Wikipedii, zamknięcia szlaków</td><td>Automatycznie: baza obiektów (co ok. 12 h), komunikaty i zamknięcia (co ok. 20 min–20 h); mapy i kafle – gdy je pobierzesz lub planujesz trasę w nowym rejonie</td></tr>
 <tr><td><a href="https://www.openstreetmap.org/">Notatki OpenStreetMap</a> (api.openstreetmap.org)</td><td>Zgłoszenie błędu szlaku: pozycja (6 miejsc), rodzaj problemu, opis, nazwa szlaku. Zgłoszenie jest <b>publiczne</b> i anonimowe; zostaje w OSM na stałe</td><td>Tylko gdy sam wyślesz „Zgłoś błąd szlaku”; przy braku internetu zgłoszenie czeka w telefonie i wysyła się później</td></tr>
 <tr><td><a href="https://policies.google.com/privacy">Google</a> (Usługi Google Play, kopia zapasowa, Sklep Play)</td><td>Skaner kodów QR to komponent Usług Google Play (aplikacja nie ma uprawnienia do aparatu); kopia zapasowa Androida; sklep</td><td>Przy skanowaniu QR i w ramach funkcji systemu</td></tr>
 </tbody></table></div>
+<p><b>Wersja testowa.</b> Wersja do testów, rozprowadzana poza Sklepem Play, łączy się dodatkowo z serwerami testowymi Namiaru w Cloudflare (<code>*.workers.dev</code>: mapy online, radar i komunikaty testowe – numery kafli i nazwy plików), z Open-Meteo (współrzędne punktów trasy do prognozy, 5 miejsc po przecinku) i z IMGW-PIB (danepubliczne.imgw.pl – tylko adres IP; aplikacja pobiera całe zestawienia ostrzeżeń, stacji i wodowskazów). Wersja ze Sklepu Play tych połączeń nie wykonuje.</p>
 <p>Aplikacja otwiera także linki w przeglądarce lub innych aplikacjach na Twoje polecenie (strony parków, schroniska, Mapy Google z trasą, numer telefonu w wybieraniu). Wtedy obowiązują zasady tych stron i aplikacji. Przyciski SOS otwierają wybieranie numeru lub SMS z gotową treścią – wysyłasz je Ty.</p>
 
 <h2 id="pl-namiar">5. Udostępnianie Namiaru i tras (z Twojej inicjatywy)</h2>
@@ -130,7 +129,7 @@
 
 <h2 id="pl-podstawy">6. Cele i podstawy prawne (RODO, art. 6)</h2>
 <ul>
-  <li><b>Działanie aplikacji, o które prosisz</b> (nawigacja, nagrywanie, prognoza, wyszukiwanie, mapy online, pobieranie map i danych): art. 6 ust. 1 lit. b (wykonanie umowy – korzystanie z aplikacji na warunkach <a href="../regulamin/">regulaminu</a>).</li>
+  <li><b>Działanie aplikacji, o które prosisz</b> (nawigacja, nagrywanie, prognoza, wyszukiwanie, pobieranie map i danych): art. 6 ust. 1 lit. b (wykonanie umowy – korzystanie z aplikacji na warunkach <a href="../regulamin/">regulaminu</a>).</li>
   <li><b>Bezpieczeństwo użytkownika</b> (ostrzeżenia pogodowe w trasie, komunikaty o zamknięciach i lawinach, SOS): art. 6 ust. 1 lit. b oraz lit. d (ochrona żywotnych interesów), a w zakresie automatycznych aktualizacji danych – lit. f (prawnie uzasadniony interes: aktualność ostrzeżeń).</li>
   <li><b>Zgłoszenie błędu szlaku, wysłanie dziennika, wysłanie Namiaru</b>: art. 6 ust. 1 lit. a (zgoda wyrażona czynnością – przyciskiem „wyślij”).</li>
   <li><b>Zgoda systemowa na lokalizację, powiadomienia i aktywność fizyczną</b>: udzielasz jej w Androidzie i możesz ją cofnąć w każdej chwili.</li>
@@ -151,16 +150,16 @@
 <p>Aplikacja nie jest skierowana do dzieci poniżej 16 lat i świadomie nie zbiera ich danych (nie zbiera niczyich danych na serwerze). Wycieczki górskie dzieci powinny odbywać się pod opieką dorosłych.</p>
 
 <h2 id="pl-zmiany">10. Zmiany polityki</h2>
-<p>O istotnych zmianach (np. dodaniu raportów awarii lub statystyk) poinformujemy w aplikacji i w opisie wydania, a datę na górze strony zmienimy. Aktualna wersja jest zawsze pod adresem tej strony. Poprzednie wersje: historia repozytorium <code>mudnav-maps</code> na GitHubie.</p>
+<p>O istotnych zmianach (np. dodaniu raportów awarii lub statystyk) poinformujemy w aplikacji i w opisie wydania, a datę na górze strony zmienimy. Aktualna wersja jest zawsze pod adresem tej strony. Poprzednie wersje: historia repozytorium <code>namiar-maps</code> na GitHubie.</p>
 <p>Zasady korzystania i zastrzeżenie bezpieczeństwa: <a href="../regulamin/">regulamin</a>. Kontakt: <span class="ph">[E-MAIL KONTAKTOWY]</span>.</p>
 </section>
 
 <!-- ======================= ENGLISH ======================= -->
 <section id="en" lang="en">
-<p class="meta">Version of 30 November 2026 · applies to the Namiar Android app (formerly MudNav) and the pages at <code>wsdl-studio.github.io/namiar-maps/</code>.</p>
+<p class="meta">Version of 20 December 2026 · applies to the Namiar Android app (formerly MudNav) and the pages at <code>wsdl-studio.github.io/namiar-maps/</code>.</p>
 
 <div class="box">
-  <p><b>In short.</b> Namiar has no accounts, ads or analytics. We run no server that receives your data from the app. Your GPS position is used for navigation on the phone and <b>is not uploaded by the app</b>, unless you yourself send it to someone (Namiar link, SOS, GPX) or submit a trail report. Some features call public services (weather, search, online maps) – see section 4.</p>
+  <p><b>In short.</b> Namiar has no accounts, ads or analytics. We run no server that receives your data from the app. Your GPS position is used for navigation on the phone and <b>is not uploaded by the app</b>, unless you yourself send it to someone (Namiar link, SOS, GPX) or submit a trail report. Some features call public services (weather, search, object descriptions) – see section 4.</p>
 </div>
 
 <nav class="toc" aria-label="Contents">
@@ -196,7 +195,7 @@
   <li><b>What for:</b> the dot on the map, route guidance, track recording, distance and bearing to the target, emergency numbers and place description in SOS, elevation and surroundings.</li>
   <li><b>Where it is processed:</b> on the phone. The app <b>does not send your position</b> to any server of the controller, and builds no profile or movement history anywhere.</li>
   <li><b>Foreground service:</b> when you start <b>guidance</b> or <b>track recording</b>, Namiar runs a foreground service of type “location” so GPS keeps working with the screen off or while you use another app. A persistent notification with a “Stop” button is shown the whole time. The service ends when guidance/recording ends.</li>
-  <li><b>Indirectly leaving the phone</b> is only an approximate area in requests to the services in section 4 (e.g. route points for the weather forecast, a map centre rounded to about 1 km for search, tile numbers of an online map) – only where described.</li>
+  <li><b>Indirectly leaving the phone</b> is only an approximate area in requests to the services in section 4 (e.g. route points for the weather forecast, a map centre rounded to about 1 km for search) – only where described.</li>
   <li>You can revoke permission in Android settings; the map and planning still work without GPS.</li>
 </ul>
 </div>
@@ -207,17 +206,16 @@
 <div class="tw"><table>
 <thead><tr><th>Service</th><th>What it receives</th><th>When</th></tr></thead>
 <tbody>
-<tr><td><a href="https://open-meteo.com/en/terms">Open-Meteo</a> (api.open-meteo.com)</td><td>Coordinates of points along the route (5 decimals) for the weather forecast</td><td>After you plan a route; during guidance about every 45 min (weather alerts, on by default, for the rest of the route), only when online</td></tr>
+<tr><td><a href="https://api.met.no/doc/TermsOfService">MET Norway</a> (api.met.no)</td><td>Coordinates of points along the route (4 decimals, about 10 m) and their altitude, for the weather forecast</td><td>After you plan a route; during guidance about every 45 min (weather alerts, on by default, for the rest of the route), only when online</td></tr>
 <tr><td><a href="https://www.komoot.com/privacy">Photon / Komoot</a> (photon.komoot.io)</td><td>The search text; map centre rounded to 0.01° (about 1 km) as a “near” hint</td><td>When you search for a place</td></tr>
-<tr><td><a href="https://o-seznam.cz/ochranaudaju/">Mapy.com / Seznam.cz</a> (api.mapy.com)</td><td>Search text, map centre (0.01°), your API key; tile numbers if you pick the “Mapy.com outdoor” layer</td><td>Only if you enter your own API key in Settings</td></tr>
+<tr><td><a href="https://o-seznam.cz/ochranaudaju/">Mapy.com / Seznam.cz</a> (api.mapy.com)</td><td>Search text, map centre (0.01°), your API key</td><td>Only if you enter your own API key in Settings</td></tr>
 <tr><td>Overpass API (<a href="https://overpass-api.de/">overpass-api.de</a>, <a href="https://kumi.systems/">overpass.kumi.systems</a>) – <a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a> data</td><td>Bounding box of the visible map (outside Poland, Czechia and Slovakia, where the database is on the phone) or an object id</td><td>When browsing the map outside supported countries and opening an object card not in the database</td></tr>
 <tr><td><a href="https://foundation.wikimedia.org/wiki/Policy:Privacy_policy">Wikipedia and Wikimedia Commons</a></td><td>Article title; coordinates of the selected object (for nearby photos); image downloads</td><td>When you open an object card (description and photos)</td></tr>
-<tr><td>Online map tile servers: <a href="https://opentopomap.org/about">OpenTopoMap</a> (default “Topographic” layer), <a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap</a>, <a href="https://waymarkedtrails.org/">Waymarked Trails</a> (trail overlay), Mapy.com</td><td>Tile numbers (i.e. the approximate viewed area and zoom)</td><td>While an online map is shown; not for maps downloaded to the phone</td></tr>
-<tr><td><a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> (github.com – releases of the <code>mudnav-maps</code> repository; GitHub Pages)</td><td>Only your IP address and file name: offline maps, route tiles, object and trail database, safety and avalanche notices, trail closures</td><td>Automatically: object database (about every 12 h), notices and closures (about every 20 min–20 h); maps and tiles when you download them or plan a route in a new area</td></tr>
-<tr><td><a href="https://www.laviny.sk/">laviny.sk</a> (static.laviny.sk)</td><td>Only your IP address and the bulletin date</td><td>When the planned route crosses a Slovak avalanche range in winter</td></tr>
+<tr><td><a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> (github.com – releases of the <code>namiar-maps</code> repository; GitHub Pages)</td><td>Only your IP address and file name: offline maps, route tiles, object and trail database, Wikipedia descriptions, trail closures</td><td>Automatically: object database (about every 12 h), notices and closures (about every 20 min–20 h); maps and tiles when you download them or plan a route in a new area</td></tr>
 <tr><td><a href="https://www.openstreetmap.org/">OpenStreetMap Notes</a> (api.openstreetmap.org)</td><td>Trail report: position (6 decimals), issue type, description, trail name. The note is <b>public</b> and anonymous and stays in OSM permanently</td><td>Only when you send “Report a trail problem”; without internet the report waits on the phone and is sent later</td></tr>
 <tr><td><a href="https://policies.google.com/privacy">Google</a> (Google Play services, backup, Play Store)</td><td>The QR scanner is a Google Play services component (the app holds no camera permission); Android backup; the store</td><td>When scanning a QR code and as part of system features</td></tr>
 </tbody></table></div>
+<p><b>Test build.</b> The test build, distributed outside Google Play, also connects to the Namiar test servers on Cloudflare (<code>*.workers.dev</code>: online maps, radar and test notices – tile numbers and file names), to Open-Meteo (route point coordinates for the forecast, 5 decimals) and to IMGW-PIB (danepubliczne.imgw.pl – only your IP address; the app downloads whole lists of warnings, stations and river gauges). The Google Play version makes none of these connections.</p>
 <p>The app also opens links in a browser or other apps when you tap them (park websites, huts, Google Maps with a route, a phone number in the dialer). Those sites' and apps' own rules then apply. SOS buttons open the dialer or an SMS with a prepared text – you send it.</p>
 
 <h2 id="en-namiar">5. Sharing a Namiar and routes (your initiative)</h2>
@@ -231,7 +229,7 @@
 
 <h2 id="en-legal">6. Purposes and legal bases (GDPR, Art. 6)</h2>
 <ul>
-  <li><b>Features you ask for</b> (navigation, recording, forecast, search, online maps, downloading maps and data): Art. 6(1)(b) (performance of a contract – using the app under the <a href="../regulamin/#en">terms of use</a>).</li>
+  <li><b>Features you ask for</b> (navigation, recording, forecast, search, downloading maps and data): Art. 6(1)(b) (performance of a contract – using the app under the <a href="../regulamin/#en">terms of use</a>).</li>
   <li><b>User safety</b> (weather alerts on the route, closure and avalanche notices, SOS): Art. 6(1)(b) and (d) (vital interests), and for automatic data updates Art. 6(1)(f) (legitimate interest: up-to-date warnings).</li>
   <li><b>Trail report, sending the log, sending a Namiar</b>: Art. 6(1)(a) (consent given by the act of pressing “send”).</li>
   <li><b>System permissions</b> for location, notifications and physical activity: granted in Android and revocable at any time.</li>
@@ -252,7 +250,7 @@
 <p>The app is not directed at children under 16 and does not knowingly collect their data (it collects no one's data on a server). Children's mountain trips should be supervised by adults.</p>
 
 <h2 id="en-changes">10. Changes</h2>
-<p>We will announce material changes (e.g. adding crash reports or statistics) in the app and in release notes, and update the date at the top. The current version is always at this page's address. Earlier versions: the <code>mudnav-maps</code> repository history on GitHub.</p>
+<p>We will announce material changes (e.g. adding crash reports or statistics) in the app and in release notes, and update the date at the top. The current version is always at this page's address. Earlier versions: the <code>namiar-maps</code> repository history on GitHub.</p>
 <p>Terms of use and safety disclaimer: <a href="../regulamin/#en">terms</a>. Contact: <span class="ph">[E-MAIL KONTAKTOWY]</span>.</p>
 </section>
 
