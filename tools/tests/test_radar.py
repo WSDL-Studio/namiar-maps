@@ -1,6 +1,7 @@
 """Radar frames (tools/radar.py): value encoding, grid from ODIM corners, PNG writer, frame selection, manifest."""
 import datetime as dt
 import zlib
+from urllib.error import HTTPError
 
 import golden  # noqa: F401 – puts tools/ on sys.path
 import radar as r
@@ -97,6 +98,70 @@ def test_despeckle_removes_clutter_and_keeps_showers():
     assert out[3 * w + 2] == 120 and out[3 * w + 4] == 120
     assert out[4 * w + 3] == 120
     assert out[0] == 0
+
+def test_delayed_catalogue_uses_verified_files_across_midnight():
+    now = dt.datetime(2026, 12, 21, 0, 5, 30, tzinfo=dt.timezone.utc)
+    stamp = "202612201725"
+    url = r.composite_url(stamp)
+    calls = []
+
+    def fetch(t, source):
+        calls.append(t)
+        assert source == r.composite_url(t)
+        return "verified"
+
+    window, scan = r.current_window([{"file": url.split("/")[-1], "url": url}], 3, now, stamp, fetch)
+    assert scan == "verified" and calls == ["202612210000"]
+    assert len(window) == 36 and window[0][0] == "202612202105" and window[-1][0] == calls[0]
+    assert all(url == r.composite_url(t) for t, url in window)
+
+
+def test_late_scan_keeps_the_previous_window_and_honours_backoff():
+    now = dt.datetime(2026, 12, 20, 22, 10, 30, tzinfo=dt.timezone.utc)
+    url = r.composite_url("202612201725")
+    listing = [{"file": url.split("/")[-1], "url": url}]
+    calls = []
+
+    def missing(t, source):
+        calls.append(t)
+        raise HTTPError(source, 404, "late", {}, None)
+
+    assert r.current_window(listing, 3, now, "202612202200", missing) == ([], None)
+    assert calls == ["202612202205"]
+    calls.clear()
+    assert r.current_window(listing, 3, now, "", missing) == ([], None)
+    assert calls == ["202612202205", "202612202200", "202612202155"]
+
+    def paused(t, source):
+        raise r.imgw_http.SourcePaused("wait")
+
+    try:
+        r.current_window(listing, 3, now, "", paused)
+        assert False, "Source backoff must stop all requests"
+    except r.imgw_http.SourcePaused:
+        pass
+    assert r.current_window([], 3, now, "", paused) == ([], None)
+    ready = r.composite_url("202612202205")
+    window, scan = r.current_window([{"file": ready.split("/")[-1], "url": ready}], 3, now, "", paused)
+    assert window == [("202612202205", ready)] and scan is None
+
+
+def test_wrong_product_or_time_cannot_refresh_a_scan():
+    header = dict(date="20261220", time="220500", object="COMP")
+    dataset = dict(enddate="20261220", endtime="220500", quantity="RATE")
+    r.validate_scan(header, dataset, "202612202205")
+    for h, d in (
+        (dict(header, time="172500"), dataset),
+        (header, dict(dataset, enddate="20261219")),
+        (header, dict(dataset, quantity="DBZH")),
+        (dict(header, object="SCAN"), dataset),
+    ):
+        try:
+            r.validate_scan(h, d, "202612202205")
+            assert False, "Unexpected product accepted"
+        except ValueError:
+            pass
+
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

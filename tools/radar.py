@@ -29,6 +29,8 @@ import struct
 import sys
 import zlib
 
+from urllib.error import HTTPError, URLError
+
 from common import http_get, log
 import imgw_http
 
@@ -161,13 +163,75 @@ def wanted_stamps(product_list, hours, now=None):
     return [(s, h5[s]) for s in sorted(h5) if cutoff < s <= newest]
 
 
-def read_odim(path):
+COMPOSITE_ROOT = ("https://danepubliczne.imgw.pl/pl/datastore/getfiledown/Oper/Polrad/"
+                  "Produkty/POLCOMP/COMPO_SRI.comp.sri/")
+
+
+def composite_url(stamp):
+    return f"{COMPOSITE_ROOT}{stamp}0000dBR.sri.h5"
+
+
+def validate_scan(header, dataset, stamp):
+    """Use the measurement time inside the composite, never the download time."""
+    if header.get("object") != "COMP" or dataset.get("quantity") != "RATE":
+        raise ValueError("Expected a composite rain rate")
+    if (header.get("date"), header.get("time")) != (stamp[:8], stamp[8:] + "00"):
+        raise ValueError("Unexpected composite time")
+    if (dataset.get("enddate"), dataset.get("endtime")) != (stamp[:8], stamp[8:] + "00"):
+        raise ValueError("Unexpected measurement time")
+
+
+def current_window(listing, hours, now, previous, fetch):
+    """Find a recent verified scan even when the public catalogue updates in batches."""
+    listed = wanted_stamps(listing, hours, now=now)
+    # Confirm the public naming convention against the catalogue before deriving any URLs.
+    known = wanted_stamps(listing, hours)
+    if not known or known[-1][1] != composite_url(known[-1][0]):
+        return listed, None
+    start = now.replace(minute=now.minute // 5 * 5, second=0, microsecond=0)
+    # The scheduled run starts near the five-minute boundary. Allow the scan to finish.
+    if (now - start).total_seconds() < 90:
+        start -= dt.timedelta(seconds=FRAME_SECONDS)
+    latest = max(previous, listed[-1][0] if listed else "")
+    step = dt.timedelta(seconds=FRAME_SECONDS)
+    for lag in range(3):
+        end = start - lag * step
+        stamp = end.strftime("%Y%m%d%H%M")
+        if stamp <= latest:
+            break
+        try:
+            scan = fetch(stamp, composite_url(stamp))
+        except HTTPError as exc:
+            if exc.code != 404:
+                raise
+            continue
+        except (TimeoutError, ConnectionError, URLError):
+            raise
+        except (ValueError, OSError, KeyError) as exc:
+            log("Ignoring invalid radar candidate", stamp, type(exc).__name__)
+            continue
+        count = int(hours * 3600 // FRAME_SECONDS)
+        stamps = [(end - step * i).strftime("%Y%m%d%H%M") for i in reversed(range(count))]
+        log("Verified radar scan", stamp, "catalogue end", known[-1][0])
+        return [(s, composite_url(s)) for s in stamps], scan
+    # Keep a newer published window intact during a delayed or missing scan.
+    if previous and (not listed or listed[-1][0] <= previous):
+        return [], None
+    return listed, None
+
+
+def read_odim(path, stamp):
     """Values (row-major floats), what and where attributes of one ODIM_H5 composite. Needs h5py (workflow only)."""
     import h5py  # noqa: PLC0415 – binary dependency only where frames are built
     with h5py.File(path, "r") as f:
         what = {k: (v.decode() if isinstance(v, bytes) else v) for k, v in f["dataset1/what"].attrs.items()}
+        header = {k: (v.decode() if isinstance(v, bytes) else v) for k, v in f["what"].attrs.items()}
+        validate_scan(header, what, stamp)
         where = {k: (v.decode() if isinstance(v, bytes) else v) for k, v in f["where"].attrs.items()}
-        data = f["dataset1/data1/data"][()]
+        dataset = f["dataset1/data1/data"]
+        if dataset.shape != (int(where["ysize"]), int(where["xsize"])) or max(dataset.shape) > 2048:
+            raise ValueError("Invalid radar dimensions")
+        data = dataset[()]
     gain, offset = float(what.get("gain", 1.0)), float(what.get("offset", 0.0))
     nodata, undetect = float(what["nodata"]), float(what["undetect"])
     values = []
@@ -263,7 +327,8 @@ def main(argv=None):
     ap.add_argument("--hours", type=float, default=3)
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    now_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = dt.datetime.now(dt.timezone.utc)
+    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     old = {}
     old_grid = None
     if a.keep_manifest and os.path.exists(a.keep_manifest):
@@ -279,7 +344,23 @@ def main(argv=None):
     except Exception as ex:  # noqa: BLE001 – keep the previous publication and fail the run
         log("IMGW product list failed, retaining the previous observation:", ex)
         return 1
-    wanted = wanted_stamps(listing, a.hours)
+    def fetch(stamp, url):
+        path = os.path.join(a.out, f"{stamp}.h5")
+        imgw_http.download(url, path, UA)
+        try:
+            return read_odim(path, stamp)
+        finally:
+            os.remove(path)
+
+    if any(len(name) != 22 or not name.startswith("radar-") or not name.endswith(".png")
+           or not name[6:18].isdigit() for name in old):
+        raise ValueError("Invalid previous scan name")
+    previous = max((name[6:18] for name in old), default="")
+    wanted, newest_scan = current_window(listing, a.hours, now, previous, fetch)
+    if not wanted and previous and old_grid:
+        log("No newer verified scan. Rechecking the previous publication", previous)
+        wanted = [(name[6:18], frame["url"]) for name, frame in sorted(old.items())]
+    failures = 0
     frames, grid = [], None
     pixels = {}
     for stamp, url in wanted:
@@ -306,10 +387,10 @@ def main(argv=None):
             frames.append((stamp, name))
             continue
         try:
-            h5 = os.path.join(a.out, f"{stamp}.h5")
-            imgw_http.download(url, h5, UA)
-            values, what, where = read_odim(h5)
-            os.remove(h5)
+            if newest_scan is not None and stamp == wanted[-1][0]:
+                values, what, where = newest_scan
+            else:
+                values, what, where = fetch(stamp, url)
             candidate = grid_from_where(where)
             if grid is not None and candidate != grid:
                 raise GridMismatch("mixed radar grids")
@@ -323,6 +404,10 @@ def main(argv=None):
             raise
         except Exception as ex:  # noqa: BLE001 – one broken frame becomes a gap, not a failed run
             log("frame", stamp, "skipped:", ex)
+            failures += 1
+            if failures >= 3:
+                log("Too many missing radar files, retaining the previous window")
+                return 1
     if not frames:
         log("No usable IMGW radar frames, retaining the previous observation")
         return 1
