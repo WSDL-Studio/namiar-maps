@@ -1,12 +1,18 @@
 name: EUMETSAT lightning DEV
 on:
   workflow_dispatch:
+    inputs:
+      inspect_product:
+        description: "Optional LI product ID without .zip for a read-only quality check"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: lightning-li-dev
+  group: ${{ inputs.inspect_product != '' && 'lightning-li-inspect' || 'lightning-li-dev' }}
   cancel-in-progress: false
 
 jobs:
@@ -30,7 +36,17 @@ jobs:
           python -m pip install --only-binary=:all: -r requirements.txt boto3==1.45.1 eumdac==4.0.0
       - name: Check archive and publication safeguards
         run: python -m unittest -v test_decode test_publish_li
+      - name: Inspect a single LI archive without R2 access
+        if: inputs.inspect_product != ''
+        env:
+          LI_DEV: ${{ vars.LI_DEV }}
+          LI_INSPECT_PRODUCT: ${{ inputs.inspect_product }}
+          EUMDAC_HOME: ${{ runner.temp }}/eumdac-li
+          EUMDAC_USER: ${{ secrets.EUMDAC_USER }}
+          EUMDAC_PW: ${{ secrets.EUMDAC_PW }}
+        run: python publish_li.py --inspect
       - name: Publish regional preview and verify R2
+        if: inputs.inspect_product == ''
         env:
           LI_DEV: ${{ vars.LI_DEV }}
           EUMDAC_HOME: ${{ runner.temp }}/eumdac-li
