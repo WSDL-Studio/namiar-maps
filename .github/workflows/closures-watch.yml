@@ -41,5 +41,5 @@ jobs:
         uses: ./.github/actions/release-upload
         with:
           tag: latest
-          title: "MudNav offline maps"
+          title: "Namiar offline maps"
           files: closures-watch.json

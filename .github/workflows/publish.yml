@@ -57,8 +57,8 @@ jobs:
         uses: ./.github/actions/release-upload
         with:
           tag: latest
-          title: "MudNav offline maps"
-          notes: "Mapsforge maps for MudNav based on OpenStreetMap. Data © OpenStreetMap contributors, ODbL."
+          title: "Namiar offline maps"
+          notes: "Mapsforge maps for Namiar based on OpenStreetMap. Data © OpenStreetMap contributors, ODbL."
           mark-latest: "true"
           files: maps/*.map maps/*.map.gz maps/*.dem.zip maps.json
       - name: Clean up old releases
