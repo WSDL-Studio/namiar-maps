@@ -104,6 +104,6 @@ CROSSINGS = ''.join(
 CAVE = '        <osm-tag key="natural" value="cave_entrance" zoom-appear="13"/>\n'
 CAVE_POIS = CAVE if 'key="natural" value="cave_entrance"' not in xml[:xml.find('<ways>')] else ''
 CAVE_WAYS = CAVE if 'key="natural" value="cave_entrance"' not in xml[xml.find('<ways>'):] else ''
-xml = xml[:at] + '    <!-- Namiar: skały -->\n    <pois>\n' + CAVE_POIS + ROCK_POIS + '    </pois>\n' + '    <!-- Namiar: szlaki turystyczne, poziomice, schroniska-budynki, skały -->\n    <ways>\n' + TRAILS + CONTOURS + ROCK_WAYS + CAVE_WAYS + PROTECT + CROSSINGS + (HUTS if 'key="tourism" value="alpine_hut"' not in xml[xml.find('<ways>'):] else '') + '    </ways>\n' + xml[at:]
+xml = xml[:at] + '    <!-- MudNav: skały -->\n    <pois>\n' + CAVE_POIS + ROCK_POIS + '    </pois>\n' + '    <!-- MudNav: szlaki turystyczne, poziomice, schroniska-budynki, skały -->\n    <ways>\n' + TRAILS + CONTOURS + ROCK_WAYS + CAVE_WAYS + PROTECT + CROSSINGS + (HUTS if 'key="tourism" value="alpine_hut"' not in xml[xml.find('<ways>'):] else '') + '    </ways>\n' + xml[at:]
 open(sys.argv[2], 'w', encoding='utf-8').write(xml)
 print('tag-mapping ze szlakami i poziomicami:', sys.argv[2])

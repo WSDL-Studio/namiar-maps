@@ -1,4 +1,4 @@
-"""Podpisy jezior do map Namiar – jeden na jezioro, w jego środku.
+"""Podpisy jezior do map MudNav – jeden na jezioro, w jego środku.
 
 Zapis mapy Mapsforge tnie duże wielokąty na kawałki kafli i styl podpisywał każdy kawałek osobno („Śniardwy”
 trzy razy na ekranie, „Guber” nawet na lesie obok). Tu dla każdego nazwanego zbiornika powstaje jeden punkt

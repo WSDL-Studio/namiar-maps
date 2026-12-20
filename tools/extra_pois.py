@@ -1,8 +1,8 @@
-"""Dodatkowe punkty mapy Namiar: pomniki przyrody, wodospady, źródła rzek, kapliczki i krzyże, wieże widokowe.
+"""Dodatkowe punkty mapy MudNav: pomniki przyrody, wodospady, źródła rzek, kapliczki i krzyże, wieże widokowe.
 
 W OSM pomnik przyrody to zwykle drzewo albo skała z dopiskiem denotation=natural_monument – a drzew są setki
 tysięcy, więc zapis mapy nie może brać wszystkich. Tu wybieramy tylko te ciekawe i zapisujemy je jako osobne punkty
-z jednym tagiem mn_poi=<rodzaj> (+ nazwa i wysokość), który styl Namiar rysuje własną ikoną.
+z jednym tagiem mn_poi=<rodzaj> (+ nazwa i wysokość), który styl MudNav rysuje własną ikoną.
 Id punktów przesunięte o OFFSET (rosnąco), więc plik da się scalić `osmium merge`.
 
 Użycie: python3 extra_pois.py dane.osm.pbf wynik.osm.pbf
