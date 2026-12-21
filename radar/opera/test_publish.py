@@ -5,6 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+from xml.sax.saxutils import escape
 
 import publish as p
 from test_convert import fixture, NOW
@@ -168,6 +170,208 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(first["IfNoneMatch"], "*")
         self.assertEqual(second["IfMatch"], '"old"')
         self.assertEqual(frame["IfNoneMatch"], "*")
+
+
+class OrdServer:
+    """Synthetic ORD ListObjectsV2 pages: (day prefix, continuation token or None) -> XML. Records every request."""
+
+    def __init__(self):
+        self.pages = {}
+        self.urls = []
+        self.fail = set()
+
+    ABSENT = object()
+
+    def add(self, prefix, keys, token=None, next_token=None, truncated=None, tag=TAG):
+        """truncated=None derives the flag from next_token; ABSENT leaves the element out."""
+        flag = ("true" if next_token is not None else "false") if truncated is None else truncated
+        body = "".join(f'<Contents><Key>{prefix}{k}</Key><ETag>"{tag}"</ETag></Contents>' for k in keys)
+        nxt = "" if next_token is None else f"<NextContinuationToken>{escape(next_token)}</NextContinuationToken>"
+        flag_xml = "" if flag is self.ABSENT else f"<IsTruncated>{flag}</IsTruncated>"
+        self.pages[(prefix, token)] = (
+            f'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">{flag_xml}{body}{nxt}'
+            f'</ListBucketResult>').encode()
+
+    def __call__(self, url):
+        self.urls.append(url)
+        self.assert_fixed_origin(url)
+        query = parse_qs(urlsplit(url).query, keep_blank_values=True)
+        prefix = query["prefix"][0]
+        token = query["continuation-token"][0] if "continuation-token" in query else None
+        if (prefix, token) in self.fail:
+            raise OSError("ORD unavailable")
+        return self.pages[(prefix, token)]
+
+    @staticmethod
+    def assert_fixed_origin(url):
+        if not url.startswith(p.ORD + "?list-type=2&prefix="):
+            raise AssertionError("request left the fixed ORD listing")
+
+
+def scans(day, start, end, product="DBZH"):
+    """File names of five-minute composites from start to end (HH:MM, inclusive) on day (YYYYMMDD)."""
+    t = dt.datetime.strptime(day + start, "%Y%m%d%H:%M")
+    stop = dt.datetime.strptime(day + end, "%Y%m%d%H:%M")
+    out = []
+    while t <= stop:
+        out.append(f"OPERA@{t:%Y%m%dT%H%M}@0@{product}.h5")
+        t += STEP
+    return out
+
+
+def utc(text):
+    return dt.datetime.strptime(text, "%Y-%m-%dT%H:%M").replace(tzinfo=dt.UTC)
+
+
+D20 = "2026/12/20/OPERA/COMP/"
+D21 = "2026/12/21/OPERA/COMP/"
+
+
+class OrdPagination(unittest.TestCase):
+    """ListObjectsV2 pagination of the ORD index (scheduled run 50714171684 failed on a two-page day)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = p.Local(Path(tmp.name) / "output")
+        self.ord = OrdServer()
+
+    def day_20(self, token="1Abc/+=="):
+        """The 2026-12-20 shape: 928 keys on page one (DBZH up to 23:35), 13 on page two (DBZH 23:40-23:55)."""
+        first = scans("20261220", "00:00", "23:35") + scans("20261220", "00:00", "23:35", "RATE")
+        first += [f"OPERA@20261220T{i:04d}@0@ACRR.h5" for i in range(928 - len(first))]
+        second = scans("20261220", "23:40", "23:55") + scans("20261220", "23:40", "23:55", "RATE")
+        second += [f"OPERA@20261220T23{i:02d}@0@ACRR.h5" for i in range(13 - len(second))]
+        self.assertEqual((len(first), len(second)), (928, 13))
+        self.ord.add(D20, first, next_token=token)
+        self.ord.add(D20, second, token=token)
+
+    def snapshot(self):
+        return sorted((f.relative_to(self.store.path).as_posix(), f.read_bytes()) for f in self.store.path.rglob("*")
+                      if f.is_file())
+
+    def publish(self, now):
+        return p.publish(self.store, now, lambda at: p.discover(at, self.ord), lambda t, _: t.isoformat().encode(),
+                         batch=36)
+
+    def test_one_page(self):
+        self.ord.add(D20, scans("20261220", "21:00", "23:55"))
+        found = p.discover(utc("2026-12-20T23:59"), self.ord)
+        self.assertEqual(max(found), utc("2026-12-20T23:55"))
+        self.assertEqual(len(self.ord.urls), 1)
+        self.assertNotIn("continuation-token", self.ord.urls[0])
+
+    def test_newest_scans_on_the_second_page_are_published(self):
+        self.day_20()
+        now = utc("2026-12-20T23:59")
+        found = p.discover(now, self.ord)
+        self.assertEqual(len(self.ord.urls), 2)
+        for t in ["23:40", "23:45", "23:50", "23:55"]:
+            self.assertIn(utc("2026-12-20T" + t), found)
+        self.assertEqual(found[utc("2026-12-20T23:55")][0], D20 + "OPERA@20261220T2355@0@DBZH.h5")
+        self.ord.urls.clear()
+        self.assertIn("latest=2026-12-20T23:55:00Z", self.publish(now))
+        self.assertEqual(len(p.previous(json.loads(self.store.read(p.INDEX)[0]), now)), 36)
+
+    def test_midnight_window_spans_both_paginated_days(self):
+        self.day_20()
+        self.ord.add(D21, scans("20261221", "00:00", "00:00"), next_token="day21")
+        self.ord.add(D21, scans("20261221", "00:05", "00:05"), token="day21")
+        now = utc("2026-12-21T00:07")
+        found = p.discover(now, self.ord)
+        self.assertEqual(max(found), utc("2026-12-21T00:05"))
+        self.assertIn(utc("2026-12-20T23:55"), found)
+        self.assertEqual(min(found), utc("2026-12-20T21:00"))
+        self.assertEqual([parse_qs(urlsplit(u).query)["prefix"][0] for u in self.ord.urls], [D21, D21, D20, D20])
+
+    def test_token_is_opaque_and_encoded_exactly_once(self):
+        token = "a+b/c=d&e%20f g?h#i\u00e9"
+        self.day_20(token)
+        p.discover(utc("2026-12-20T23:59"), self.ord)
+        second = self.ord.urls[1]
+        self.assertEqual(second, p.ORD + "?list-type=2&prefix=" + D20 + "&continuation-token=" + quote(token, safe=""))
+        self.assertEqual(unquote(second.split("&continuation-token=")[1]), token)
+        for raw in "+/=& ?#":
+            self.assertNotIn(raw, second.split("&continuation-token=")[1])
+
+    def test_missing_empty_and_repeated_tokens_fail_the_whole_listing(self):
+        cases = {
+            "missing": dict(truncated="true"),
+            "empty": dict(next_token=""),
+        }
+        for name, page in cases.items():
+            with self.subTest(name):
+                self.ord = OrdServer()
+                self.ord.add(D20, scans("20261220", "20:30", "23:35"), **page)
+                with self.assertRaisesRegex(ValueError, "continuation token"):
+                    p.discover(utc("2026-12-20T23:59"), self.ord)
+        self.ord = OrdServer()
+        self.ord.add(D20, scans("20261220", "20:30", "23:35"), next_token="same")
+        self.ord.add(D20, scans("20261220", "23:40", "23:55"), token="same", next_token="same")
+        with self.assertRaisesRegex(ValueError, "continuation token") as caught:
+            p.discover(utc("2026-12-20T23:59"), self.ord)
+        self.assertNotIn("same", str(caught.exception))
+        self.assertEqual(len(self.ord.urls), 2)
+
+    def test_invalid_truncation_flag_and_malformed_page(self):
+        for flag in ["TRUE", "1", "", OrdServer.ABSENT]:
+            with self.subTest(flag=flag):
+                self.ord = OrdServer()
+                self.ord.add(D20, scans("20261220", "23:00", "23:55"), truncated=flag)
+                with self.assertRaisesRegex(ValueError, "truncation flag"):
+                    p.discover(utc("2026-12-20T23:59"), self.ord)
+        for body in [b"<ListBucketResult><IsTruncated>false", b"<Error><Code>AccessDenied</Code></Error>"]:
+            with self.subTest(body=body):
+                with self.assertRaisesRegex(ValueError, "malformed ORD page"):
+                    p.discover(utc("2026-12-20T23:59"), lambda _: body)
+
+    def test_page_limit(self):
+        for i in range(p.PAGES + 1):
+            self.ord.add(D20, [], token=None if i == 0 else f"t{i}", next_token=f"t{i + 1}")
+        with self.assertRaisesRegex(ValueError, "page limit"):
+            p.discover(utc("2026-12-20T23:59"), self.ord)
+        self.assertEqual(len(self.ord.urls), p.PAGES)
+
+    def test_duplicate_key_across_pages(self):
+        self.ord.add(D20, scans("20261220", "23:00", "23:35"), next_token="next")
+        self.ord.add(D20, scans("20261220", "23:35", "23:55"), token="next", tag=TAG2)
+        with self.assertRaisesRegex(ValueError, "duplicate ORD key"):
+            p.discover(utc("2026-12-20T23:59"), self.ord)
+
+    def test_incomplete_listings_change_no_frame_or_manifest(self):
+        cases = {
+            "failed later fetch": lambda: self.ord.fail.add((D20, "next")),
+            "missing token": lambda: self.ord.add(D20, scans("20261220", "20:00", "23:35"), truncated="true"),
+            "repeated token": lambda: self.ord.add(D20, scans("20261220", "23:40", "23:55"), token="next",
+                                                   next_token="next"),
+            "page limit": lambda: [self.ord.add(D20, [], token=t, next_token=n) for t, n in
+                                   [("next", "n2"), ("n2", "n3"), ("n3", "n4"), ("n4", "n5")]],
+        }
+        for name, damage in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                self.ord.add(D20, scans("20261220", "20:00", "23:35"), next_token="next")
+                self.ord.add(D20, scans("20261220", "23:40", "23:55"), token="next")
+                self.publish(utc("2026-12-20T23:39"))
+                before = self.snapshot()
+                damage()
+                with self.assertRaises((ValueError, OSError)) as caught:
+                    self.publish(utc("2026-12-20T23:59"))
+                self.assertNotIn("next", str(caught.exception))
+                self.assertEqual(before, self.snapshot(), "no frame or manifest may change on an incomplete listing")
+
+    def test_complete_but_stale_listing_still_fails(self):
+        """2026-12-21: a complete listing whose newest DBZH is 05:30 must not publish at 10:03 (09:03 UTC)."""
+        self.ord.add(D21, scans("20261221", "00:00", "05:30") + scans("20261221", "00:00", "09:00", "RATE"),
+                     next_token="p2")
+        self.ord.add(D21, scans("20261221", "09:05", "09:00", "RATE"), token="p2")
+        with self.assertRaisesRegex(ValueError, "no recent DBZH"):
+            self.publish(utc("2026-12-21T09:03"))
+        self.assertIsNone(self.store.read(p.INDEX)[0])
+        # Within reach of the window, the old scan is refused by the freshness check, not hidden.
+        self.assertEqual(max(p.discover(utc("2026-12-21T05:45"), self.ord)), utc("2026-12-21T05:30"))
+        with self.assertRaisesRegex(ValueError, "freshness window"):
+            self.publish(utc("2026-12-21T05:41"))
 
 
 class Arrival(unittest.TestCase):
