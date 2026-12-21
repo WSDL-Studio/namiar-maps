@@ -44,10 +44,27 @@ concurrency:
   group: maps
   cancel-in-progress: false
 
-env:
-  WRITER: https://repo1.maven.org/maven2/org/mapsforge/mapsforge-map-writer/0.21.0/mapsforge-map-writer-0.21.0-jar-with-dependencies.jar
-
 jobs:
+  writer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the pinned Mapsforge plugin
+        run: python3 -I .github/actions/map-tools/writer.py writer.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-writer
+          path: writer.jar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
   # Dane OSM pobierane raz na przebieg (akcja .github/actions/osm-download) – pozostałe zadania biorą je z artefaktu.
   download:
     runs-on: ubuntu-latest
@@ -63,7 +80,7 @@ jobs:
           country: ${{ matrix.country }}
 
   ranges:
-    needs: download
+    needs: [download, writer]
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -71,7 +88,7 @@ jobs:
       - name: Narzędzia (osmium, osmosis + mapsforge-map-writer, biblioteki Pythona)
         uses: ./.github/actions/map-tools
         with:
-          writer-url: ${{ env.WRITER }}
+          writer-artifact: verified-writer
       - uses: actions/download-artifact@v4
         with:
           pattern: osm-*
@@ -173,7 +190,7 @@ jobs:
 
   countries:
     if: ${{ !inputs.only_ranges }}
-    needs: [download, country-matrix]
+    needs: [download, country-matrix, writer]
     runs-on: ubuntu-latest
     timeout-minutes: 340
     strategy:
@@ -184,7 +201,7 @@ jobs:
       - name: Narzędzia
         uses: ./.github/actions/map-tools
         with:
-          writer-url: ${{ env.WRITER }}
+          writer-artifact: verified-writer
       - uses: actions/download-artifact@v4
         with:
           name: osm-${{ matrix.geofabrik }}
