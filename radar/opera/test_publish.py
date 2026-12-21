@@ -28,6 +28,48 @@ class PublishTest(unittest.TestCase):
     def index(self):
         return json.loads(self.store.read(p.INDEX)[0])
 
+    def test_stale_incident_reports_once_per_verified_manifest(self):
+        def put(key, data, mime, etag):
+            self.assertEqual(self.store.read(key)[1], etag)
+            (self.store.path / key).parent.mkdir(exist_ok=True)
+            (self.store.path / key).write_bytes(data)
+
+        self.store.put = Mock(side_effect=put)
+        self.run_batch([NOW])
+        raw = self.store.read(p.INDEX)
+        now = NOW + 3 * STEP
+        metrics = {}
+        with patch.dict(p.os.environ, GITHUB_STEP_SUMMARY=str(self.root / "summary")):
+            with self.assertRaisesRegex(RuntimeError, "upstream stale"):
+                p.scheduled(self.store, {NOW: ("key", TAG)}, now, metrics)
+            with patch("builtins.print") as output:
+                for _ in range(10):
+                    self.assertIn("repeat", p.scheduled(self.store, {}, now, metrics))
+                self.assertTrue(output.call_args.args[0].startswith("::warning::"))
+            self.assertIn("No update published", (self.root / "summary").read_text())
+        self.store.put.assert_called_once()
+        self.assertFalse(metrics["published"])
+        self.assertEqual(self.store.read(p.INDEX), raw)
+        self.assertEqual(len(list((self.store.path / "frames").iterdir())), 1)
+        self.run_batch([now], now)
+        with self.assertRaisesRegex(RuntimeError, "upstream stale"):
+            p.scheduled(self.store, {}, now + 3 * STEP, {})
+        self.assertEqual(self.store.put.call_count, 2)
+
+    def test_stale_handling_does_not_hide_failures_or_change_cutoff(self):
+        self.run_batch([NOW])
+        with self.assertRaisesRegex(ValueError, "rollback"):
+            p.scheduled(self.store, {NOW - STEP: ("key", TAG)}, NOW + 3 * STEP, {})
+        with patch.object(p, "publish", side_effect=OSError("upload")):
+            with self.assertRaisesRegex(OSError, "upload"):
+                p.scheduled(self.store, {NOW: ("key", TAG)}, NOW + 2 * STEP, {})
+        self.store.put = Mock(side_effect=OSError("storage"))
+        with self.assertRaisesRegex(OSError, "storage"):
+            p.scheduled(self.store, {}, NOW + 3 * STEP, {})
+        (self.store.path / p.INDEX).write_bytes(b"invalid")
+        with self.assertRaises(ValueError):
+            p.scheduled(self.store, {}, NOW + 3 * STEP, {})
+
     def test_timings_do_not_change_manifest_or_expose_keys(self):
         metrics = {}
         self.run_batch([NOW], metrics=metrics)
