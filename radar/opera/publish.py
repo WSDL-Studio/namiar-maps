@@ -57,12 +57,49 @@ def fetch(url, etag=None):
         return raw
 
 
+S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+
+
+def page_entries(root, prefix):
+    """The entries of one ListObjectsV2 page and its continuation token (None on the last page).
+
+    The root must be ListBucketResult in the S3 namespace or unqualified, with exactly one IsTruncated of "true" or
+    "false". Every Contents holds exactly one nonempty Key. KeyCount and Prefix, when present, appear once and match
+    the delimiter-free request (no CommonPrefixes). A truncated page carries exactly one nonblank continuation token,
+    returned unchanged; the caller never logs it.
+    """
+    ns = root.tag[:-len("ListBucketResult")] if root.tag.endswith("ListBucketResult") else None
+    c.require(ns in ("", S3_NS), "malformed ORD page")
+
+    def only(name):
+        found = root.findall(ns + name)
+        c.require(len(found) <= 1, f"malformed ORD page: {name}")
+        return found[0].text if found else None
+
+    flags = root.findall(ns + "IsTruncated")
+    truncated = flags[0].text if len(flags) == 1 else None
+    c.require(truncated in ("true", "false"), "invalid ORD truncation flag")
+    c.require(not root.findall(ns + "CommonPrefixes"), "malformed ORD page: CommonPrefixes")
+    entries = root.findall(ns + "Contents")
+    for entry in entries:
+        keys = entry.findall(ns + "Key")
+        c.require(len(keys) == 1 and (keys[0].text or "").strip(), "malformed ORD page: Key")
+    count = only("KeyCount")
+    c.require(count is None or (count.isascii() and count.isdigit() and int(count) == len(entries)),
+              "malformed ORD page: KeyCount")
+    listed = only("Prefix")
+    c.require(listed is None or listed == prefix, "malformed ORD page: Prefix")
+    token = only("NextContinuationToken") if truncated == "true" else None
+    c.require(truncated == "false" or (token and token.strip()), "invalid ORD continuation token")
+    return entries, token
+
+
 def day_listing(prefix, get=fetch):
     """Every entry under one day prefix, or an error: a partial listing is never returned.
 
-    Follows ListObjectsV2 pages within the PAGES budget. NextContinuationToken is opaque: it is URL-encoded once into
-    the fixed ORD request and never logged. Nothing else in the XML is followed. A missing, empty or repeated token,
-    an invalid truncation flag, a malformed page or a key listed twice fails the whole day.
+    Follows ListObjectsV2 pages within the PAGES budget; each page is checked by page_entries(). The opaque
+    NextContinuationToken is URL-encoded once into the fixed ORD request and never logged. Nothing else in the XML is
+    followed. A repeated token, a key listed twice, a failed page or an exhausted budget fails the whole day.
     """
     base = ORD + "?list-type=2&prefix=" + prefix
     entries, keys, tokens, token = [], set(), set(), None
@@ -72,18 +109,15 @@ def day_listing(prefix, get=fetch):
             root = ET.fromstring(get(url))
         except ET.ParseError:
             raise ValueError("malformed ORD page") from None
-        c.require(root.tag.endswith("ListBucketResult"), "malformed ORD page")
-        truncated = root.findtext("{*}IsTruncated")
-        c.require(truncated in ("true", "false"), "invalid ORD truncation flag")
-        for entry in root.findall("{*}Contents"):
-            key = entry.findtext("{*}Key", "")
+        page, token = page_entries(root, prefix)
+        for entry in page:
+            key = entry.find(root.tag[:-len("ListBucketResult")] + "Key").text
             c.require(key not in keys, "duplicate ORD key")
             keys.add(key)
             entries.append(entry)
-        if truncated == "false":
+        if token is None:
             return entries
-        token = root.findtext("{*}NextContinuationToken")
-        c.require(token and token not in tokens, "invalid ORD continuation token")
+        c.require(token not in tokens, "invalid ORD continuation token")
         tokens.add(token)
     raise ValueError("incomplete ORD index: page limit reached")
 
