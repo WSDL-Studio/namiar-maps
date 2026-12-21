@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { crc32, inflateSync } from 'node:zlib';
+import { Worker, isMainThread, threadId, workerData } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
 
 const tag = 'weather-radar';
@@ -124,7 +125,7 @@ function github() {
 
 // No public bucket URL. Keys and manifests are scoped to DEV only.
 const prefix = 'dev/weather/pl/radar/';
-export function mirror(store, doc, files, now) {
+export async function mirror(store, doc, files, now) {
   const pointer = store.current();
   const next = JSON.parse(JSON.stringify(doc));
   const [rate] = layers(next);
@@ -151,7 +152,9 @@ export function mirror(store, doc, files, now) {
       return pointer.data;
     }
   }
-  for (const [digest, data] of unique) store.ensure('frames/'+digest+'.png', data, 'image/png');
+  // Only immutable frames can be checked in parallel. The revision and pointer stay single-writer.
+  if (store.ensureFrames) await store.ensureFrames([...unique]);
+  else for (const [digest, data] of unique) store.ensure('frames/'+digest+'.png', data, 'image/png');
   store.ensure('revisions/'+next.revision+'.json', Buffer.from(JSON.stringify(next)), 'application/json');
   // Write one self-contained index last so the Worker needs just one R2 read.
   const current = {...next, observedAt: rate.frames.at(-1).observedAt, checkedAt: new Date(now).toISOString()};
@@ -208,7 +211,27 @@ export function objectStore(remote) {
   };
 }
 
+function startBatch(frames) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), {workerData:{frames}});
+    worker.once('error', reject);
+    worker.once('exit', code => code === 0 ? resolve() : reject(Error('R2 frame worker failed')));
+  });
+}
+
+// Keep CLI concurrency bounded on a shared runner. Drain every batch even when one fails.
+export async function ensureFrames(frames, run = startBatch) {
+  if (frames.length === 0) return;
+  const batches = Array.from({length:Math.min(4, frames.length)}, () => []);
+  frames.forEach((frame, i) => batches[i % batches.length].push(frame));
+  const results = await Promise.allSettled(batches.map(async batch => run(batch)));
+  const failed = results.find(result => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
 function r2() {
+  const readPath = 'r2-read-' + threadId + '.tmp';
+  const writePath = 'r2-write-' + threadId + '.tmp';
   const account = process.env.R2_ACCOUNT_ID;
   check(/^[0-9a-f]{32}$/.test(account ?? '') && process.env.AWS_ACCESS_KEY_ID &&
     process.env.AWS_SECRET_ACCESS_KEY, 'missing DEV R2 configuration');
@@ -231,8 +254,8 @@ function r2() {
     }
   });
   const readOptional = key => {
-    const meta = aws('get-object','--key',prefix+key,'r2-read.tmp');
-    return meta && {bytes:readFileSync('r2-read.tmp'),etag:meta.ETag};
+    const meta = aws('get-object','--key',prefix+key,readPath);
+    return meta && {bytes:readFileSync(readPath),etag:meta.ETag};
   };
   return objectStore({
     readOptional,
@@ -244,14 +267,14 @@ function r2() {
       return obj;
     },
     put: (key,data,type,etag) => {
-      writeFileSync('r2-write.tmp',data);
-      aws('put-object','--key',prefix+key,'--body','r2-write.tmp','--content-type',type,
+      writeFileSync(writePath,data);
+      aws('put-object','--key',prefix+key,'--body',writePath,'--content-type',type,
         ...(etag ? ['--if-match',etag] : ['--if-none-match','*']));
     }
   });
 }
 
-function main(mode) {
+async function main(mode) {
   const previous = readFileSync('previous/'+index);
   const next = readFileSync('out/'+index);
   check(next.length <= 262144, 'manifest too large');
@@ -273,7 +296,9 @@ function main(mode) {
   if (result.count < 36) console.warn('::warning::Partial radar accumulation');
   if (mode === 'github') publishRelease(github(),next,{layers:old.layers,bytes:previous},files,result.unchanged);
   else if (mode === 'r2') {
-    const before = mirror(r2(),result.unchanged ? old : doc,files,now);
+    const started = Date.now();
+    const before = await mirror({...r2(),ensureFrames},result.unchanged ? old : doc,files,now);
+    console.log('Verified R2 radar mirror in ' + (Date.now() - started) + ' ms');
     if (before && new Date().getUTCHours() === 2) {
       execFileSync('python3',['radar/ops/retention.py','imgw'],
         {input:JSON.stringify(before),stdio:['pipe','inherit','inherit'],timeout:180000});
@@ -282,4 +307,13 @@ function main(mode) {
   else check(mode === 'check','expected check, github or r2');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv[2]);
+if (!isMainThread && workerData?.frames) {
+  const store = r2();
+  for (const [digest, bytes] of workerData.frames) {
+    const data = Buffer.from(bytes);
+    check(digest === hash(data), 'frame worker received an invalid digest');
+    store.ensure('frames/'+digest+'.png', data, 'image/png');
+  }
+} else if (isMainThread && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main(process.argv[2]);
+}

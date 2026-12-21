@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { plan, validatePng, publishRelease, mirror, retrying, objectStore } from '../publish-radar.mjs';
+import { plan, validatePng, publishRelease, mirror, ensureFrames, retrying, objectStore } from '../publish-radar.mjs';
 
 const base = 'https://github.com/WSDL-Studio/namiar-maps/releases/download/weather-radar/';
 const grid = {projection:'aeqd',encoding:'log-rate-v1',lat0:49,lon0:20,x0:-1,y0:1,radius:6370997,dx:1,dy:1,width:2,height:2};
@@ -78,14 +78,14 @@ const store = {
   ensure: key => events.push(key),
   replace: data => events.push(JSON.parse(data))
 };
-mirror(store,doc,files,now);
+await mirror(store,doc,files,now);
 assert.equal(events.length,3); // one deduplicated image, revision, current
 assert.ok(events[0].startsWith('frames/'));
 assert.ok(events[1].startsWith('revisions/'));
 assert.ok(events[2].layers[0].frames[0].url.startsWith('/v1/weather/pl/radar/frames/'));
 assert.equal(events[2].observedAt,doc.layers[0].frames[0].observedAt);
-assert.throws(() => mirror({...store,ensure:()=>{throw Error('write failed');}},doc,files,now), /write failed/);
-assert.throws(() => mirror({...store,current:()=>({data:events[2]})},prev,files,now), /rollback/);
+await assert.rejects(() => mirror({...store,ensure:()=>{throw Error('write failed');}},doc,files,now), /write failed/);
+await assert.rejects(() => mirror({...store,current:()=>({data:events[2]})},prev,files,now), /rollback/);
 assert.equal(events.length,3);
 // R2 store: transient faults are repeated, and a write that landed before its timeout is not an error.
 const timeout = () => Error('spawnSync aws ETIMEDOUT');
@@ -160,13 +160,13 @@ console.log('Radar publication tests passed');
 }
 {
   const same = {...store,current:()=>({data:events[2]})};
-  mirror(same,doc,files,now+1799999);
+  await mirror(same,doc,files,now+1799999);
   assert.equal(events.length,3);
-  mirror(same,doc,files,now+1800000);
+  await mirror(same,doc,files,now+1800000);
   assert.equal(events.length,6);
   assert.equal(events[5].checkedAt,new Date(now+1800000).toISOString());
   const changed = new Map([...files].map(([n])=>[n,corrupt]));
-  mirror(same,doc,changed,now+1);
+  await mirror(same,doc,changed,now+1);
   assert.equal(events.length,9);
   assert.notEqual(events[8].revision,events[2].revision);
 }
@@ -180,3 +180,41 @@ console.log('Radar publication tests passed');
   assert.equal(writes,1);
 }
 console.log('Fast path tests passed');
+
+{
+  const ids = Array.from({length:37}, (_, i) => i);
+  let active = 0, peak = 0;
+  const checked = [];
+  await ensureFrames(ids, async batch => {
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    checked.push(...batch);
+    active--;
+  });
+  assert.equal(peak,4);
+  assert.deepEqual(checked.sort((a,b)=>a-b),ids);
+  let finished = 0;
+  await assert.rejects(ensureFrames(ids,async batch=>{
+    if (batch.includes(0)) throw Error('failed batch');
+    await new Promise(resolve => setImmediate(resolve));
+    finished++;
+  }),/failed batch/);
+  assert.equal(finished,3);
+  const steps = [];
+  const parallel = {
+    ...store,
+    ensureFrames: async frames => {
+      assert.equal(frames.length,1);
+      await new Promise(resolve => setImmediate(resolve));
+      steps.push('checked');
+    },
+    ensure: key => steps.push(key.split('/')[0]),
+    replace: () => steps.push('current')
+  };
+  await mirror(parallel,doc,files,now);
+  assert.deepEqual(steps,['checked','revisions','current']);
+  steps.length = 0;
+  await assert.rejects(mirror({...parallel,ensureFrames:async()=>{throw Error('bad image');}},doc,files,now),/bad image/);
+  assert.equal(steps.length,0);
+}
+console.log('Parallel frame checks passed');
