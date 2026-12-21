@@ -1,10 +1,12 @@
-name: Narzędzia do map
-description: >
-  osmium-tool z apt i biblioteki Pythona z tools/requirements.txt (wersje przypięte). Z adresem writera dodatkowo osmosis,
-  mapsforge-map-writer w katalogu wtyczek i tag-mapping.xml ze szlakami i poziomicami (tools/tag_mapping.py).
+name: Install map tools
+description: Install the pinned map dependencies and optional verified Mapsforge plugin.
 inputs:
+  writer-artifact:
+    description: Same-run artifact containing the pinned writer.jar
+    required: false
+    default: ""
   writer-url:
-    description: "Adres jar mapsforge-map-writer (pusty – bez osmosis i writera, np. kafle tras)"
+    description: Legacy option for the pinned 0.21.0 plugin in the Planetiler trial
     required: false
     default: ""
 runs:
@@ -15,18 +17,29 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"
-    - name: osmium-tool, biblioteki Pythona
+    - name: Install osmium and Python libraries
       shell: bash
       run: |
         sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
         python -m pip install -q -r tools/requirements.txt
-    - name: osmosis + mapsforge-map-writer + tag-mapping.xml
-      if: inputs.writer-url != ''
+    - uses: actions/download-artifact@v4
+      if: inputs.writer-artifact != ''
+      with:
+        name: ${{ inputs.writer-artifact }}
+        path: ${{ runner.temp }}/mapsforge
+    - name: Verify and install the Mapsforge plugin
+      if: inputs.writer-artifact != '' || inputs.writer-url != ''
       shell: bash
       env:
         WRITER: ${{ inputs.writer-url }}
+        ARTIFACT: ${{ inputs.writer-artifact }}
       run: |
         sudo apt-get install -y -qq osmosis
-        mkdir -p ~/.openstreetmap/osmosis/plugins
-        curl -sSfL --retry 3 -o ~/.openstreetmap/osmosis/plugins/mapsforge-map-writer.jar "$WRITER"
+        jar="$RUNNER_TEMP/mapsforge/writer.jar"
+        if [[ -z "$ARTIFACT" ]]; then
+          mkdir -p "$RUNNER_TEMP/mapsforge"
+          python3 -I "$GITHUB_ACTION_PATH/writer.py" "$jar" --source "$WRITER"
+        fi
+        python3 -I "$GITHUB_ACTION_PATH/writer.py" "$jar" --verify
+        install -D -m 0644 "$jar" ~/.openstreetmap/osmosis/plugins/mapsforge-map-writer.jar
         python3 tools/tag_mapping.py ~/.openstreetmap/osmosis/plugins/mapsforge-map-writer.jar tag-mapping.xml

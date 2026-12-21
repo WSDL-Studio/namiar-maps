@@ -323,6 +323,39 @@ def await_scan(listing=discover, clock=utcnow, sleep=time.sleep, metrics=None):
     return scans
 
 
+# Only the scheduled DEV path writes incident state. A new verified manifest
+# automatically rearms the alert, even after a short recovery between two gaps.
+INCIDENT = "ops/last-stale-manifest.txt"
+
+
+def scheduled(store, scans, now, metrics):
+    if scans and (now - max(scans)).total_seconds() <= LAG:
+        return publish(store, now, listing=lambda _: scans, clock=utcnow,
+                       after=retention, metrics=metrics)
+
+    # A complete listing with no fresh DBZH is different from a failed listing.
+    # Preserve validation errors, including a rollback to an older source scan.
+    raw, _ = store.read(INDEX)
+    old = previous(json.loads(raw) if raw is not None else None, now)
+    c.require(not scans or not old or max(scans) >= max(old), "refusing rollback")
+    marker = digest(raw or b"").encode("ascii")
+    prior, etag = store.read(INCIDENT)
+    first = prior != marker
+    if first:
+        store.put(INCIDENT, marker, "text/plain", etag)
+    metrics["source_status"] = "upstream_stale"
+    metrics["published"] = False
+    last = max(old).strftime(ISO) if old else "unavailable"
+    message = f"OPERA upstream stale. No update published. Last verified DBZH: {last}."
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as output:
+            print("### " + message, file=output)
+    if first:
+        raise RuntimeError(message)
+    print("::warning::" + message, flush=True)
+    return "upstream_stale (repeat, no publication)"
+
+
 def retention(raw):
     if utcnow().hour == 2:
         script = Path(__file__).resolve().parents[1] / "ops" / "retention.py"
@@ -344,8 +377,7 @@ if __name__ == "__main__":
                 metrics = {}
                 try:
                     scans = await_scan(metrics=metrics)
-                    result = publish(store, utcnow(), listing=lambda _: scans, clock=utcnow,
-                                     after=retention, metrics=metrics)
+                    result = scheduled(store, scans, utcnow(), metrics)
                 finally:
                     print("OPERA_TIMING " + json.dumps(metrics, sort_keys=True), flush=True)
             else:
