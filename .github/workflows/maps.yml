@@ -45,6 +45,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Dane OSM pobierane raz na przebieg (akcja .github/actions/osm-download) – pozostałe zadania biorą je z artefaktu.
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        country: [poland, czech-republic, slovakia]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/osm-download
+        with:
+          country: ${{ matrix.country }}
+
   writer:
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -64,20 +78,6 @@ jobs:
           compression-level: 0
           retention-days: 3
           overwrite: true
-
-  # Dane OSM pobierane raz na przebieg (akcja .github/actions/osm-download) – pozostałe zadania biorą je z artefaktu.
-  download:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        country: [poland, czech-republic, slovakia]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/osm-download
-        with:
-          country: ${{ matrix.country }}
 
   ranges:
     needs: [download, writer]
