@@ -422,6 +422,8 @@ VALID_FIRST = (f'<ListBucketResult xmlns="{S3}"><Prefix>{D20}</Prefix><KeyCount>
                f'<ETag>"{TAG}"</ETag></Contents><NextContinuationToken>tok/1+=</NextContinuationToken>'
                f'</ListBucketResult>').encode()
 MALFORMED = {
+    "empty key count": b"<ListBucketResult><IsTruncated>false</IsTruncated><KeyCount/></ListBucketResult>",
+    "empty prefix": b"<ListBucketResult><IsTruncated>false</IsTruncated><Prefix/></ListBucketResult>",
     # The four pages of the review reproduction.
     "other root name": b"<OtherListBucketResult><IsTruncated>false</IsTruncated></OtherListBucketResult>",
     "contents without key": b"<ListBucketResult><IsTruncated>false</IsTruncated><Contents/></ListBucketResult>",

@@ -74,7 +74,7 @@ def page_entries(root, prefix):
     def only(name):
         found = root.findall(ns + name)
         c.require(len(found) <= 1, f"malformed ORD page: {name}")
-        return found[0].text if found else None
+        return (found[0].text or "") if found else None
 
     flags = root.findall(ns + "IsTruncated")
     truncated = flags[0].text if len(flags) == 1 else None
