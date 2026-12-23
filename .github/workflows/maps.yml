@@ -1,26 +1,26 @@
-name: Mapy offline
+name: Build offline maps
 
-# Raz w miesiącu (1. dnia w nocy) albo ręcznie: mapy Mapsforge z OpenStreetMap (Geofabrik) – pasma górskie
-# (małe pliki) i całe kraje PL/CZ/SK – w wydaniu „latest” razem z katalogiem maps.json. Mapy zmieniają się wolno;
-# to, co zmienia się często (zamknięte szlaki, komunikaty), aplikacja pobiera osobno.
+# Build Mapsforge maps from Geofabrik OSM extracts monthly or on demand.
+# Publish mountain ranges and country maps for PL, CZ and SK alongside maps.json in the latest release.
+# The app fetches frequently changing data such as trail closures and bulletins separately.
 on:
   workflow_dispatch:
     inputs:
       only_ranges:
-        description: "Tylko pasma górskie (bez map krajów)"
+        description: "Build mountain ranges only and skip country maps"
         type: boolean
         default: false
   schedule:
-    # 1. dzień miesiąca, 01:41 UTC.
+    # First day of each month at 01:41 UTC.
     - cron: "41 1 1 * *"
-  # Zmiana regionów albo workflow na main – od razu nowe mapy (gałęzie robocze nie budują).
+  # Rebuild on main when the region list, workflow or relevant tools change.
   push:
     branches: [main]
     paths:
       - "regions.json"
       - ".github/workflows/maps.yml"
       - "tools/**"
-      # Narzędzia innych akcji i testy nie zmieniają map (3.12: zmiana conditions.py uruchomiła pełną przebudowę).
+      # Exclude unrelated tools and tests to avoid unnecessary full builds.
       - "!tools/safety.py"
       - "!tools/conditions.py"
       - "!tools/closures_watch.py"
@@ -45,7 +45,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Dane OSM pobierane raz na przebieg (akcja .github/actions/osm-download) – pozostałe zadania biorą je z artefaktu.
+  # Download each OSM extract once and reuse the artifact across jobs.
   download:
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -85,7 +85,7 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
-      - name: Narzędzia (osmium, osmosis + mapsforge-map-writer, biblioteki Pythona)
+      - name: Install osmium, Osmosis, the Mapsforge writer and Python dependencies
         uses: ./.github/actions/map-tools
         with:
           writer-artifact: verified-writer
@@ -93,39 +93,39 @@ jobs:
         with:
           pattern: osm-*
           merge-multiple: true
-      - name: Dane OSM PL + CZ + SK
-        # Limit: zawieszony krok ma się szybko zakończyć błędem, a nie blokować publikację map na godzinę.
+      - name: Prepare OSM data for Poland, Czechia and Slovakia
+        # Fail stalled commands promptly so they cannot hold up publication for an hour.
         timeout-minutes: 45
         run: |
-          # Czas każdego polecenia w logu – widać, który etap trwa długo.
+          # Log command times to identify slow stages.
           export PS4='+ $(date -u +%H:%M:%S) '
           set -x
           ls -la *.osm.pbf
-          # Kraje pobrane o różnych porach mają te same punkty przy granicy w różnych wersjach – „merge” zostawiał
-          # oba (wycinanie pasm padało na „Node ID twice”); apply-changes zostawia najnowszą wersję każdego obiektu.
+          # Neighbouring extracts can contain different versions of the same border node.
+          # Use apply-changes to keep the newest version and avoid duplicate node IDs during extraction.
           osmium apply-changes poland.osm.pbf czech-republic.osm.pbf slovakia.osm.pbf -o raw.osm.pbf
           rm poland.osm.pbf czech-republic.osm.pbf slovakia.osm.pbf
-          # Szlaki turystyczne jako osobne linie z kolorem (trail_red=yes …) – patrz tools/trails.py.
+          # Add coloured trail lines such as trail_red=yes via tools/trails.py.
           osmium tags-filter raw.osm.pbf r/route=hiking,foot -o hiking.osm.pbf
           python3 tools/trails.py hiking.osm.pbf trails.osm.pbf
-          # Pomniki przyrody, wodospady, źródła rzek, kapliczki, wieże widokowe – patrz tools/extra_pois.py.
+          # Add natural monuments, waterfalls, springs, shrines and towers via tools/extra_pois.py.
           osmium tags-filter raw.osm.pbf denotation=natural_monument waterway=waterfall natural=waterfall natural=spring \
             historic=wayside_shrine,wayside_cross,memorial man_made=tower w/waterway=stream,river -o extra-src.osm.pbf
           python3 tools/extra_pois.py extra-src.osm.pbf extra.osm.pbf
-          # Jeden podpis na jezioro (zamiast w każdym kaflu) – patrz tools/water_labels.py.
+          # Place one label per lake with tools/water_labels.py.
           osmium tags-filter raw.osm.pbf nwr/natural=water nwr/landuse=reservoir,basin -o water-src.osm.pbf
           python3 tools/water_labels.py water-src.osm.pbf water.osm.pbf
-          # Parki narodowe i krajobrazowe, rezerwaty, Natura 2000 (relacje type=boundary) – patrz tools/protected.py.
+          # Add parks, reserves and Natura 2000 boundary relations via tools/protected.py.
           osmium tags-filter raw.osm.pbf r/boundary=national_park,protected_area r/leisure=nature_reserve -o prot-src.osm.pbf
           python3 tools/protected.py prot-src.osm.pbf prot.osm.pbf
           osmium merge raw.osm.pbf trails.osm.pbf extra.osm.pbf prot.osm.pbf water.osm.pbf -o all.osm.pbf
           rm raw.osm.pbf hiking.osm.pbf trails.osm.pbf extra-src.osm.pbf extra.osm.pbf prot-src.osm.pbf prot.osm.pbf water-src.osm.pbf water.osm.pbf
-      - name: Mapy pasm górskich
+      - name: Build mountain range maps
         env:
           JAVACMD_OPTIONS: -Xmx10g
         run: |
           mkdir -p out
-          # label-position=true: jedno miejsce na nazwę obszaru (jeziora, parki) – bez tego nazwa powtarzała się w każdym kaflu.
+          # Use label-position=true to avoid repeating lake and park names in every tile.
           python3 - <<'PY'
           import json, subprocess
           for r in json.load(open('regions.json', encoding='utf-8'))['ranges']:
@@ -136,24 +136,24 @@ jobs:
               # drops the area – a forest of 898 ways vanished from the edge of nizne-tatry (app repo,
               # docs/architektura/ARCHITEKTURA_MAP.md 9.6). The writer still cuts the map to bbox below.
               subprocess.run(['osmium', 'extract', '-b', f'{w},{s},{e},{n}', '--strategy', 'smart', '--set-bounds', 'all.osm.pbf', '-o', sub, '--overwrite'], check=True)
-              # Graf dróg pieszych dla silnika tras jest osobno, w kaflach (walktiles.yml) – nie per pasmo.
-              # Poziomice z danych wysokościowych + odchudzone kafle wysokości do cieniowania w aplikacji (out/<id>.dem.zip).
-              # Gdyby dane wysokości były niedostępne, mapa buduje się bez poziomic.
+              # The walking network is built separately in tiles by walktiles.yml.
+              # Build contour lines and compact elevation data for hillshading in out/<id>.dem.zip.
+              # Continue without contours if elevation data is unavailable.
               try:
                   subprocess.run(['python3', 'tools/contours.py', str(s), str(w), str(n), str(e), 'contours.osm.pbf', 'hgt'], check=True)
                   subprocess.run(['osmium', 'merge', sub, 'contours.osm.pbf', '-o', 'with-contours.osm.pbf', '--overwrite'], check=True)
                   subprocess.run(['mv', 'with-contours.osm.pbf', sub], check=True)
                   subprocess.run(f"cd hgt && zip -q -9 ../out/{r['id']}.dem.zip *.hgt", shell=True, check=True)
               except subprocess.CalledProcessError as err:
-                  print('::warning::poziomice pominięte dla', r['id'], err)
+                  print('::warning::Skipped contours for', r['id'], err)
               subprocess.run('rm -rf hgt contours.osm.pbf', shell=True)
               subprocess.run(['osmosis', '--rbf', f'file={sub}', '--mapfile-writer', f"file=out/{r['id']}.map",
                               f'bbox={s},{w},{n},{e}', 'type=ram', 'threads=4', 'tag-conf-file=tag-mapping.xml', 'label-position=true',
                               'comment=MudNav - dane (c) OpenStreetMap, ODbL'], check=True)
               subprocess.run(['rm', sub], check=True)
-              # Wersja do pobrania: gzip (−17–19 % zmierzone 30.11); .map zostaje dla starszych aplikacji.
+              # Offer gzip downloads (17–19% smaller in the November 30 test) and retain .map for older clients.
               subprocess.run(['gzip', '-6', '-k', '-f', f"out/{r['id']}.map"], check=True)
-              print(r['id'], 'gotowe')
+              print(r['id'], 'done')
           PY
           ls -la out
       - uses: actions/upload-artifact@v4
@@ -165,11 +165,11 @@ jobs:
             out/*.dem.zip
           retention-days: 3
 
-  # Lista map krajów z regions.json (jedno źródło prawdy – ta sama lista trafia do katalogu maps.json w tools/manifest.py).
-  # Polska w trzech pasach (zachodzą na siebie o ok. 10 km): każdy mieści się w pamięci, a turysta pobiera tylko swój
-  # kawałek; cała Polska budowała się prawie 3 h i ważyła ok. 1 GB. Prostokąt (bbox) zawsze podany: bez niego writer
-  # brał granice z nagłówka pliku (po scaleniu ze szlakami – cała Ziemia) i kończyła mu się pamięć, a aplikacja bez
-  # ramki w katalogu nie instalowała kafli tras dla tej mapy.
+  # Use the same country list from regions.json as tools/manifest.py uses for maps.json.
+  # Three strips with roughly 10 km of overlap keep Poland within memory limits and allow partial downloads.
+  # A single national build previously took almost three hours and produced about 1 GB of data.
+  # Always pass a bounding box. A merged extract may have a global extent that exhausts writer memory.
+  # The app also needs this extent in the catalog to install routing tiles.
   country-matrix:
     if: ${{ !inputs.only_ranges }}
     runs-on: ubuntu-latest
@@ -198,19 +198,19 @@ jobs:
       matrix: ${{ fromJSON(needs.country-matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Narzędzia
+      - name: Install map tools
         uses: ./.github/actions/map-tools
         with:
           writer-artifact: verified-writer
       - uses: actions/download-artifact@v4
         with:
           name: osm-${{ matrix.geofabrik }}
-      - name: Odchudzenie danych
-        # Mapa kraju: tylko to, co rysuje mapa turystyczna. Budynki z nazwą lub funkcją (schroniska, kościoły, sklepy)
-        # zostają z pełnymi tagami; zwykłe domy jako sam obrys bez adresów i bez drobnicy (tools/buildings.py).
-        # Pasma górskie mają pełne dane.
+      - name: Reduce country map data
+        # Keep full tags for named buildings and landmarks such as huts, churches and shops.
+        # Retain only outlines for ordinary homes. Drop addresses and minor details.
+        # Mountain range maps retain the full data.
         run: |
-          # Dane pobrane raz w zadaniu „download” (artefakt osm-<kraj>).
+          # Reuse the osm-<country> artifact from the download job.
           mv "${{ matrix.geofabrik }}.osm.pbf" in.osm.pbf
           osmium tags-filter in.osm.pbf \
             nwr/highway nwr/railway nwr/aeroway nwr/aerialway nwr/waterway nwr/natural nwr/landuse nwr/leisure \
@@ -218,7 +218,7 @@ jobs:
             nwr/wetland nwr/mountain_pass nwr/piste:type nwr/power=line,minor_line,tower nwr/name \
             r/route r/boundary=administrative,national_park,protected_area r/type=multipolygon \
             -o slim.osm.pbf --overwrite
-          # Szlaki turystyczne jako osobne linie z kolorem (trail_red=yes …) – patrz tools/trails.py.
+          # Add coloured trail lines such as trail_red=yes via tools/trails.py.
           osmium tags-filter in.osm.pbf r/route=hiking,foot -o hiking.osm.pbf
           python3 tools/trails.py hiking.osm.pbf trails.osm.pbf
           osmium tags-filter in.osm.pbf denotation=natural_monument waterway=waterfall natural=waterfall natural=spring \
@@ -228,27 +228,27 @@ jobs:
           python3 tools/water_labels.py water-src.osm.pbf water.osm.pbf
           osmium tags-filter in.osm.pbf r/boundary=national_park,protected_area r/leisure=nature_reserve -o prot-src.osm.pbf
           python3 tools/protected.py prot-src.osm.pbf prot.osm.pbf
-          # Zwykłe domy: sam obrys (building=yes), potem dobranie ich punktów z danych źródłowych.
+          # Keep building=yes outlines and fetch their nodes from the source extract.
           osmium tags-filter in.osm.pbf w/building -o bsrc.osm.pbf
-          # Obrysy budynków uproszczone o 0,7 m (pomiar na Krakowie: niewidoczne, razem z obszarami −8% mapy).
+          # A 0.7 m tolerance preserved the appearance in Krakow and saved 8% together with area simplification.
           MUDNAV_BUILDING_SIMPLIFY_M=0.7 python3 tools/buildings.py bsrc.osm.pbf bways.osm.pbf
           osmium getid -r -I bways.osm.pbf bsrc.osm.pbf -o bfull.osm.pbf
           osmium cat bfull.osm.pbf -t node -o bnodes.osm.pbf
           rm in.osm.pbf bsrc.osm.pbf bfull.osm.pbf
           osmium merge slim.osm.pbf trails.osm.pbf extra.osm.pbf prot.osm.pbf bnodes.osm.pbf bways.osm.pbf water.osm.pbf -o merged.osm.pbf --overwrite
           mv merged.osm.pbf slim.osm.pbf
-          # Granice obszarów (lasy, pola, zabudowa) uproszczone o 2,5 m – tools/areas.py.
+          # Simplify forest, field and residential boundaries at 2.5 m using tools/areas.py.
           python3 tools/areas.py slim.osm.pbf aways.osm.pbf aids.txt
           osmium removeid -i aids.txt slim.osm.pbf -o slim-rm.osm.pbf --overwrite
           osmium merge slim-rm.osm.pbf aways.osm.pbf -o slim.osm.pbf --overwrite
           rm slim-rm.osm.pbf aways.osm.pbf aids.txt
           rm hiking.osm.pbf trails.osm.pbf extra-src.osm.pbf extra.osm.pbf prot-src.osm.pbf prot.osm.pbf bnodes.osm.pbf bways.osm.pbf water-src.osm.pbf water.osm.pbf
-          # Część kraju: wycinek prostokąta (bbox w regions.json: minLat,minLon,maxLat,maxLon; osmium chce lon,lat).
+          # Convert the region bounds from minLat,minLon,maxLat,maxLon to osmium's longitude-first order.
           IFS=, read -r s w n e <<< "${{ matrix.bbox }}"
           osmium extract -b "$w,$s,$e,$n" slim.osm.pbf -o part.osm.pbf --overwrite
           mv part.osm.pbf slim.osm.pbf
           ls -la slim.osm.pbf
-      - name: Mapa kraju (najpierw w pamięci, przy braku pamięci – na dysku)
+      - name: Build country maps in memory with a disk fallback
         env:
           JAVACMD_OPTIONS: -Xmx14g
         run: |
@@ -260,11 +260,11 @@ jobs:
           }
           start=$(date +%s)
           if ! write ram; then
-            echo "Tryb w pamięci się nie zmieścił – buduję na dysku"
+            echo "In-memory build failed, retrying on disk"
             rm -f out/${{ matrix.id }}.map
             write hd
           fi
-          echo "Czas budowania: $(( ($(date +%s) - start) / 60 )) min"
+          echo "Build time: $(( ($(date +%s) - start) / 60 )) min"
           gzip -6 -k -f out/${{ matrix.id }}.map
           ls -la out
       - uses: actions/upload-artifact@v4
@@ -275,7 +275,7 @@ jobs:
             out/*.map.gz
           retention-days: 3
 
-  # Pasma od razu po zbudowaniu – nie czekają na kraje.
+  # Publish mountain ranges as soon as they are ready.
   publish-ranges:
     needs: ranges
     uses: ./.github/workflows/publish.yml
@@ -284,7 +284,7 @@ jobs:
 
   publish:
     needs: [ranges, countries, publish-ranges]
-    # Kraje dokładamy, gdy są gotowe; pasma publikujemy nawet, gdy któryś kraj się nie zbudował.
+    # Publish available country maps even if another country build failed.
     if: always() && needs.ranges.result == 'success' && !inputs.only_ranges
     uses: ./.github/workflows/publish.yml
     with:
