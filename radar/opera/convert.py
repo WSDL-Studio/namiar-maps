@@ -86,6 +86,10 @@ def encode(raw, md, kind):
     return result
 
 
+class NoCoverage(ValueError):
+    """The validated product contains no covered pixels in our crop."""
+
+
 def convert(path, kind, when):
     g = grid(kind)
     step = g["dx"]
@@ -109,7 +113,8 @@ def convert(path, kind, when):
         require(np.allclose(origin, (0, 0), atol=1), "unexpected grid origin")
         window, rows, cols = lookup(kind)
         output = encode(data[window][rows, cols], meta, kind)
-    require(output.any(), "no coverage in the output region")
+    if not output.any():
+        raise NoCoverage("no coverage in the output region")
     pixels = output.tobytes()
     png = png_grey(g["width"], g["height"], pixels)
     require(png_grey_read(png) == (g["width"], g["height"], pixels), "invalid PNG round trip")

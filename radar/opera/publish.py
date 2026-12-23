@@ -190,7 +190,7 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None, a
     latest = max(scans)
     c.require(not old or latest >= max(old), "refusing rollback")
     c.require(0 <= (now - latest).total_seconds() <= LAG, "latest scan outside freshness window")
-    kept = {t: f for t, f in old.items() if (latest-t).total_seconds() < WINDOW}
+    kept = dict(old)
     pending = [t for t in sorted(scans, reverse=True)
                if (latest-t).total_seconds() < WINDOW and
                (t not in kept or kept[t]["sourceETag"] != scans[t][1])]
@@ -200,14 +200,37 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None, a
         return "unchanged"
     conversion = time.monotonic()
     blobs = {}
+    rejected = []
+    accepted = []
     for t in pending[:batch]:
-        png = convert(t, scans[t])
+        try:
+            png = convert(t, scans[t])
+        except c.NoCoverage:
+            # Missing coverage is a gap, never evidence of clear skies. Keep the
+            # attempt budget bounded and retry corrected inputs on a later run.
+            rejected.append(t)
+            print(f"::warning::No regional DBZH coverage at {t.strftime(ISO)}", flush=True)
+            continue
+        accepted.append(t)
         sha = digest(png)
         path = "frames/" + sha + ".png"
         blobs[path] = png
         kept[t] = dict(observedAt=t.strftime(ISO), path=path, sha256=sha, size=len(png),
                        sourceETag=scans[t][1])
-    frames = [kept[t] for t in sorted(kept)]
+    if rejected:
+        if metrics is not None:
+            metrics["no_coverage"] = len(rejected)
+        if latest in rejected:
+            # Only advance to an actual fresh observation. Never move backwards,
+            # republish an old window or change the index just to record a gap.
+            if not accepted or (old and max(accepted) <= max(old)) or (now - max(accepted)).total_seconds() > LAG:
+                raise c.NoCoverage("no fresh covered scan")
+            latest = max(accepted)
+        if not accepted:
+            if after:
+                after(raw)
+            return "unchanged"
+    frames = [kept[t] for t in sorted(kept) if (latest-t).total_seconds() < WINDOW]
     previous(manifest(frames, now), now)
     upload = time.monotonic()
     for path, data in blobs.items():
@@ -238,7 +261,7 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None, a
             verify_ms=round((committing - verification) * 1000),
             commit_ms=round((end - committing) * 1000),
             scan_age_at_commit_s=round((finish - latest).total_seconds() + end - committing, 2),
-            converted=len(pending[:batch]),
+            converted=len(accepted),
         )
     if after and raw:
         after(raw)
@@ -363,9 +386,13 @@ INCIDENT = "ops/last-stale-manifest.txt"
 
 
 def scheduled(store, scans, now, metrics):
+    no_coverage = False
     if scans and (now - max(scans)).total_seconds() <= LAG:
-        return publish(store, now, listing=lambda _: scans, clock=utcnow,
-                       after=retention, metrics=metrics)
+        try:
+            return publish(store, now, listing=lambda _: scans, clock=utcnow,
+                           after=retention, metrics=metrics)
+        except c.NoCoverage:
+            no_coverage = True
 
     # A complete listing with no fresh DBZH is different from a failed listing.
     # Preserve validation errors, including a rollback to an older source scan.
@@ -377,17 +404,18 @@ def scheduled(store, scans, now, metrics):
     first = prior != marker
     if first:
         store.put(INCIDENT, marker, "text/plain", etag)
-    metrics["source_status"] = "upstream_stale"
+    metrics["source_status"] = "no_coverage" if no_coverage else "upstream_stale"
     metrics["published"] = False
     last = max(old).strftime(ISO) if old else "unavailable"
-    message = f"OPERA upstream stale. No update published. Last verified DBZH: {last}."
+    reason = "no regional coverage" if no_coverage else "upstream stale"
+    message = f"OPERA {reason}. No update published. Last verified DBZH: {last}."
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as output:
             print("### " + message, file=output)
     if first:
         raise RuntimeError(message)
     print("::warning::" + message, flush=True)
-    return "upstream_stale (repeat, no publication)"
+    return metrics["source_status"] + " (repeat, no publication)"
 
 
 def retention(raw):
