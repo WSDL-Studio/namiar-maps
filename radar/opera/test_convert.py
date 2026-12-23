@@ -106,7 +106,7 @@ class OperaTest(unittest.TestCase):
 
     def test_empty_coverage_and_shifted_origin(self):
         db = fixture(self.root, empty=True)
-        with self.assertRaisesRegex(ValueError, "no coverage"):
+        with self.assertRaisesRegex(c.NoCoverage, "no coverage"):
             c.export([db], self.out, NOW)
         with h5py.File(db, "r+") as f:
             f["where"].attrs["UL_lon"] = 0.

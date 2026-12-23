@@ -30,6 +30,80 @@ class PublishTest(unittest.TestCase):
     def index(self):
         return json.loads(self.store.read(p.INDEX)[0])
 
+    def test_coverage_outage_warns_after_first_failure_then_recovers_with_gaps(self):
+        def put(key, data, mime, etag):
+            self.assertEqual(self.store.read(key)[1], etag)
+            (self.store.path / key).parent.mkdir(exist_ok=True)
+            (self.store.path / key).write_bytes(data)
+
+        self.store.put = Mock(side_effect=put)
+        self.run_batch([NOW])
+        before = self.store.read(p.INDEX)
+        now = NOW + 6 * STEP
+        scans = {now - i * STEP: ("scan", TAG) for i in range(6)}
+
+        def convert(path, product, when):
+            if when == now + STEP:
+                return b"recovered"
+            raise p.c.NoCoverage("regional gap")
+
+        with patch.object(p, "fetch", return_value=b"hdf5"), patch.object(p.c, "convert", convert), \
+                patch.object(p, "utcnow", return_value=now), patch.object(p, "retention"), \
+                patch.dict(p.os.environ, GITHUB_STEP_SUMMARY=""):
+            with self.assertRaisesRegex(RuntimeError, "no regional coverage"):
+                p.scheduled(self.store, scans, now, {})
+            metrics = {}
+            self.assertIn("repeat", p.scheduled(self.store, scans, now, metrics))
+            self.assertEqual(metrics["source_status"], "no_coverage")
+            self.assertEqual(metrics["no_coverage"], 3)
+            self.assertFalse(metrics["published"])
+            self.assertEqual(self.store.read(p.INDEX), before)
+            self.store.put.assert_called_once()
+            scans[now + STEP] = ("recovered", TAG)
+            with patch.object(p, "utcnow", return_value=now + STEP):
+                metrics = {}
+                p.scheduled(self.store, scans, now + STEP, metrics)
+                self.assertEqual(metrics["converted"], 1)
+                self.assertEqual(metrics["no_coverage"], 2)
+                self.assertEqual(list(p.previous(self.index(), now + STEP)), [NOW, now + STEP])
+                saved = self.store.read(p.INDEX)
+                self.assertEqual(p.scheduled(self.store, scans, now + STEP, {}), "unchanged")
+                self.assertEqual(self.store.read(p.INDEX), saved)
+            scans[now + 2 * STEP] = ("next", TAG)
+            with self.assertRaisesRegex(RuntimeError, "no regional coverage"):
+                p.scheduled(self.store, scans, now + 2 * STEP, {})
+            self.assertEqual(self.store.put.call_count, 2)
+
+    def test_only_covered_observations_can_set_the_latest_time(self):
+        def convert(when, source):
+            if when == NOW:
+                raise p.c.NoCoverage("gap")
+            return b"valid"
+
+        scans = {NOW: ("bad", TAG), NOW - STEP: ("good", TAG)}
+        metrics = {}
+        p.publish(self.store, NOW, lambda _: scans, convert, metrics=metrics)
+        self.assertEqual(list(p.previous(self.index(), NOW)), [NOW - STEP])
+        self.assertEqual(metrics["scan_age_at_commit_s"] // 1, 300)
+        saved = self.store.read(p.INDEX)
+        with self.assertRaises(p.c.NoCoverage):
+            p.publish(self.store, NOW, lambda _: {NOW: ("bad", TAG), NOW - 3 * STEP: ("old", TAG)}, convert)
+        self.assertEqual(self.store.read(p.INDEX), saved)
+        with self.assertRaisesRegex(ValueError, "projection"):
+            p.publish(self.store, NOW, lambda _: scans, Mock(side_effect=ValueError("projection")))
+        self.assertEqual(self.store.read(p.INDEX), saved)
+
+    def test_recheck_covered_time_before_commit_after_missing_latest(self):
+        def convert(when, source):
+            if when == NOW:
+                raise p.c.NoCoverage("gap")
+            return b"valid"
+
+        scans = {NOW: ("bad", TAG), NOW - 2 * STEP: ("good", TAG)}
+        with self.assertRaisesRegex(ValueError, "stale before commit"):
+            p.publish(self.store, NOW, lambda _: scans, convert, clock=lambda: NOW + dt.timedelta(seconds=1))
+        self.assertIsNone(self.store.read(p.INDEX)[0])
+
     def test_stale_incident_reports_once_per_verified_manifest(self):
         def put(key, data, mime, etag):
             self.assertEqual(self.store.read(key)[1], etag)
