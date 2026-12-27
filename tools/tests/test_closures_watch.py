@@ -1,5 +1,7 @@
 """Decyzje watchera zamknięć (tools/closures_watch.py): kiedy uruchomić poi-data w namiar, a kiedy czekać."""
 import datetime
+import json
+from pathlib import Path
 
 import golden
 import closures_watch as w
@@ -66,6 +68,29 @@ def test_weekly_cap():
     st['dispatched'] = [w.fmt(T0 - d * 30 * H) for d in range(1, 5)]
     go, reason, _ = state_after(WAYS[:1], st, T0)
     assert not go and 'limit 4' in reason
+
+
+def test_slovensky_raj_is_watched_without_a_map_package():
+    cfg = json.loads((Path(__file__).resolve().parents[2] / 'regions.json').read_text(encoding='utf-8'))
+    ids = [a['id'] for a in w.areas(cfg)]
+    assert len(ids) == len(set(ids)) and 'slovensky-raj' in ids
+    assert set(ids) >= {r['id'] for r in cfg['ranges']}
+    assert 'slovensky-raj' not in {r['id'] for r in cfg['ranges'] + cfg['countries']}
+    south, west, north, east = next(a['bbox'] for a in w.areas(cfg) if a['id'] == 'slovensky-raj')
+    # Mouths and heads of the one-way gorges in the app: Suchá Belá, Piecky, Sokolia dolina, Kláštorská and Zejmarská roklina.
+    for lat, lon in [(48.9642, 20.3851), (48.9343, 20.3817), (48.9434, 20.3466), (48.9300, 20.3827), (48.9306, 20.4253),
+                     (48.9214, 20.4004), (48.9528, 20.4231), (48.9430, 20.4224), (48.8709, 20.4005), (48.8822, 20.3889)]:
+        assert south <= lat <= north and west <= lon <= east, (lat, lon)
+
+
+def test_a_new_area_starts_with_a_baseline_and_then_reports_changes():
+    _, _, st = state_after(WAYS)
+    now = {'tatry': w.entries(WAYS), 'slovensky-raj': w.entries(WAYS[:1])}
+    go, reason, st = w.decide(st, now, T0 + 3 * H, '2026-12-01T09:59Z', True)
+    assert not go and reason == '' and len(st['ranges']['slovensky-raj']) == 1
+    now['slovensky-raj'] = w.entries(WAYS)
+    go, reason, _ = w.decide(st, now, T0 + 6 * H, '2026-12-01T09:59Z', True)
+    assert go and 'slovensky-raj: +1 −0' in reason
 
 
 if __name__ == '__main__':

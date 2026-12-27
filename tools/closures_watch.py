@@ -1,8 +1,8 @@
 """Check trail access restrictions in Overpass every three hours.
 
-For each mountain range in regions.json, compare way IDs and access tags with
-the snapshot in the latest release. Keep the previous snapshot for any range
-that Overpass fails to return.
+For each mountain range in regions.json and each area in EXTRA_AREAS, compare
+way IDs and access tags with the snapshot in the latest release. Keep the
+previous snapshot for any range that Overpass fails to return.
 
 The private consumer reads request timestamps from dispatched in
 closures-watch.json. Only a newer poi-data release confirms a rebuild.
@@ -21,7 +21,17 @@ CLOSED = ("no", "private")
 COOLDOWN_H = 20
 MAX_PER_WEEK = 4
 STATE = "closures-watch.json"
+# Watched for closures only. An entry in regions.json would also add an offline map package and start a map build.
+# Boxes are [south, west, north, east], as in regions.json.
+EXTRA_AREAS = [
+    {"id": "slovensky-raj", "bbox": [48.82, 20.2, 49.0, 20.6]},
+]
 POI_MANIFEST = "https://github.com/WSDL-Studio/namiar-maps/releases/download/poi-data/poi-data.json"
+
+
+def areas(cfg):
+    """Return every area to watch: the mountain ranges with maps and EXTRA_AREAS."""
+    return cfg["ranges"] + EXTRA_AREAS
 
 
 def relevant(t):
@@ -155,7 +165,7 @@ def main():
             log("Unreadable snapshot, starting over:", ex)
     now = datetime.datetime.now(datetime.timezone.utc).replace(second=0, microsecond=0)
     ranges_now = {}
-    for r in cfg["ranges"]:
+    for r in areas(cfg):
         data = overpass(src["overpass"], r["bbox"])
         ranges_now[r["id"]] = None if data is None else entries(data.get("elements", []))
         log(r["id"], "restrictions:", "no response" if data is None else len(ranges_now[r["id"]]))
