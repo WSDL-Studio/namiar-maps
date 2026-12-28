@@ -11,6 +11,8 @@ import time
 REPO = "WSDL-Studio/namiar-map-tools"
 DIGEST = re.compile(r"[0-9a-f]{64}")
 SCRIPTS = {"region.sh", "buduj.sh", "regiony.py", "sea.py", "kafle.py", "styl.py", "shade.py"}
+# Accepted but not required: packages made before Namiar #125 do not have it.
+OPTIONAL_SCRIPTS = {"trails.py"}
 
 
 def allowed(name):
@@ -20,7 +22,7 @@ def allowed(name):
     if parts[:-1] == ["lib"]:
         return parts[-1].endswith(".jar")
     if parts[:-1] == ["tools", "mapa-proba"]:
-        return parts[-1] in SCRIPTS
+        return parts[-1] in SCRIPTS | OPTIONAL_SCRIPTS
     assets = "app/src/main/assets/"
     if name == assets + "cities.tsv":
         return True
