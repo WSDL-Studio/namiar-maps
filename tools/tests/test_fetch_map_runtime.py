@@ -49,3 +49,7 @@ class BundleTest(unittest.TestCase):
         link.linkname = "/outside"
         with self.assertRaises(ValueError):
             self.attempt(link)
+
+
+if __name__ == "__main__":
+    unittest.main()
