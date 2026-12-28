@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: powiaty
@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install osmium and pyosmium
         uses: ./.github/actions/map-tools
       - name: Download the Polish OSM extract
@@ -45,6 +45,26 @@ jobs:
           prev=(); [ -s prev-powiaty.json ] && prev=(--previous ../prev-powiaty.json)
           cd tools && python3 powiaty.py ../adm.osm.pbf ../powiaty.json "${prev[@]}"
           ls -la ../powiaty.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: county-boundaries
+          path: powiaty.json
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: county-boundaries
       - name: Upload boundaries to the conditions release
         uses: ./.github/actions/release-upload
         with:

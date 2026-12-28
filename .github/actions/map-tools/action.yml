@@ -14,15 +14,15 @@ runs:
   steps:
     # Python przypięty jak w tests.yml: obraz ubuntu-latest przeszedł 30.11 na 3.14, dla którego osmium i shapely nie mają
     # gotowych paczek (budowa ze źródeł padała na cmake/geos).
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
         python-version: "3.12"
     - name: Install osmium and Python libraries
       shell: bash
       run: |
         sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
-        python -m pip install -q -r tools/requirements.txt
-    - uses: actions/download-artifact@v4
+        python -m pip install -q --only-binary=:all: --require-hashes -r .github/requirements/map-tools.txt
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       if: inputs.writer-artifact != ''
       with:
         name: ${{ inputs.writer-artifact }}

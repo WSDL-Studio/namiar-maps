@@ -56,6 +56,7 @@ env:
   WRITER: https://repo1.maven.org/maven2/org/mapsforge/mapsforge-map-writer/0.21.0/mapsforge-map-writer-0.21.0-jar-with-dependencies.jar
   # The 0.10 line is the last one that runs on Java 21 (0.11 needs Java 25).
   PLANETILER: https://github.com/onthegomap/planetiler/releases/download/v0.10.2/planetiler.jar
+  PLANETILER_SHA256: f310bd0413e2e4512b27f4046d418664e8e1d3bf31603c2a70e23de06c167e4d
   # Windows for the comparison images: borders with a country outside the build, borders inside it, a range, a city.
   WINDOWS: >-
     tatry=19.80,49.15,20.20,49.32
@@ -240,7 +241,7 @@ jobs:
         run: |
           set -o pipefail
           start=$(date +%s)
-          python3 -m pip install -q pyshp shapely numpy Pillow contourpy
+          python3 -m pip install -q --only-binary=:all: --require-hashes -r .github/requirements/sea.txt
           BOX=$(python3 -I planetiler/poly_box.py polys/*.poly)
           curl -sSfL --retry 5 --retry-all-errors --retry-delay 20 -o water.zip https://osmdata.openstreetmap.de/download/water-polygons-split-4326.zip
           unzip -q -j water.zip -d water && rm water.zip
@@ -253,6 +254,7 @@ jobs:
           MAXZOOM: ${{ inputs.maxzoom }}
         run: |
           curl -sSfL --retry 3 -o planetiler.jar "$PLANETILER"
+          echo "$PLANETILER_SHA256  planetiler.jar" | sha256sum -c
           echo "f310bd0413e2e4512b27f4046d418664e8e1d3bf31603c2a70e23de06c167e4d  planetiler.jar" | sha256sum -c
           mkdir -p cls stats
           JARS="map-runtime/lib/*"
