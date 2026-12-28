@@ -30,7 +30,7 @@ Regiony map (pasma i kraje, z ramkami): `regions.json` – jedno źródło dla `
 
 ## Narzędzia (`tools/`)
 
-Python 3, zależności przypięte w `tools/requirements.txt` (akcje: `pip install -r tools/requirements.txt`); wspólne
+Python 3, zależności przypięte w `tools/requirements.txt` (akcje instalują z sumami kontrolnymi z `.github/requirements/`; po zmianie wersji uruchom `.github/requirements/lock.sh`); wspólne
 funkcje i stałe formatów w `tools/common.py`. Uruchamiamy z katalogu repozytorium: `python3 tools/<narzędzie>.py …`.
 
 | Narzędzie | Rola |

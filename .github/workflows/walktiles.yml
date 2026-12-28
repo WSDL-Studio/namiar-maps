@@ -11,7 +11,7 @@ on:
     - cron: "17 3 * * 2"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: walktiles
@@ -26,7 +26,7 @@ jobs:
       matrix:
         country: [poland, czech-republic, slovakia]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/osm-download
         with:
           country: ${{ matrix.country }}
@@ -41,18 +41,20 @@ jobs:
         # Build latitude bands in parallel, aligned to the 0.5-degree tile grid.
         band: ["47.5,49.5", "49.5,51.0", "51.0,52.5", "52.5,55.0"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Set up map tools
         uses: ./.github/actions/map-tools
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: osm-*
           merge-multiple: true
       - name: Build tiles for band ${{ matrix.band }}
+        env:
+          BAND: ${{ matrix.band }}
         run: |
           export PS4='+ $(date -u +%H:%M:%S) '
           set -x
-          IFS=, read S N <<< "${{ matrix.band }}"
+          IFS=, read S N <<< "$BAND"
           W=12.0; E=24.5
           # Include complete ways at the edges of the band to preserve shared tile nodes.
           bs=$(python3 -c "print($S-0.05)"); bn=$(python3 -c "print($N+0.05)")
@@ -73,7 +75,7 @@ jobs:
             lat=$top
           done
           ls tiles | wc -l; du -sh tiles
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: walktiles-${{ strategy.job-index }}
           path: tiles/*.mnwt
@@ -82,9 +84,11 @@ jobs:
   publish:
     needs: tiles
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: walktiles-*
           path: tiles

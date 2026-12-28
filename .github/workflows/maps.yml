@@ -37,8 +37,7 @@ on:
       - "!tools/tests/**"
 
 permissions:
-  contents: write
-  actions: read
+  contents: read
 
 concurrency:
   group: maps
@@ -54,7 +53,7 @@ jobs:
       matrix:
         country: [poland, czech-republic, slovakia]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/osm-download
         with:
           country: ${{ matrix.country }}
@@ -65,12 +64,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Fetch and verify the pinned Mapsforge plugin
         run: python3 -I .github/actions/map-tools/writer.py writer.jar
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: verified-writer
           path: writer.jar
@@ -84,12 +83,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Narzędzia (osmium, osmosis + mapsforge-map-writer, biblioteki Pythona)
         uses: ./.github/actions/map-tools
         with:
           writer-artifact: verified-writer
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: osm-*
           merge-multiple: true
@@ -156,7 +155,7 @@ jobs:
               print(r['id'], 'gotowe')
           PY
           ls -la out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: maps-ranges
           path: |
@@ -176,7 +175,7 @@ jobs:
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - id: m
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
@@ -197,21 +196,24 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.country-matrix.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Narzędzia
         uses: ./.github/actions/map-tools
         with:
           writer-artifact: verified-writer
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: osm-${{ matrix.geofabrik }}
       - name: Odchudzenie danych
         # Mapa kraju: tylko to, co rysuje mapa turystyczna. Budynki z nazwą lub funkcją (schroniska, kościoły, sklepy)
         # zostają z pełnymi tagami; zwykłe domy jako sam obrys bez adresów i bez drobnicy (tools/buildings.py).
         # Pasma górskie mają pełne dane.
+        env:
+          GEOFABRIK: ${{ matrix.geofabrik }}
+          BBOX: ${{ matrix.bbox }}
         run: |
-          # Dane pobrane raz w zadaniu „download” (artefakt osm-<kraj>).
-          mv "${{ matrix.geofabrik }}.osm.pbf" in.osm.pbf
+          # The extract comes from the "download" job (artifact osm-<country>).
+          mv "$GEOFABRIK.osm.pbf" in.osm.pbf
           osmium tags-filter in.osm.pbf \
             nwr/highway nwr/railway nwr/aeroway nwr/aerialway nwr/waterway nwr/natural nwr/landuse nwr/leisure \
             nwr/amenity nwr/tourism nwr/historic nwr/man_made nwr/place nwr/sport nwr/shop nwr/military nwr/water \
@@ -244,30 +246,32 @@ jobs:
           rm slim-rm.osm.pbf aways.osm.pbf aids.txt
           rm hiking.osm.pbf trails.osm.pbf extra-src.osm.pbf extra.osm.pbf prot-src.osm.pbf prot.osm.pbf bnodes.osm.pbf bways.osm.pbf water-src.osm.pbf water.osm.pbf
           # Część kraju: wycinek prostokąta (bbox w regions.json: minLat,minLon,maxLat,maxLon; osmium chce lon,lat).
-          IFS=, read -r s w n e <<< "${{ matrix.bbox }}"
+          IFS=, read -r s w n e <<< "$BBOX"
           osmium extract -b "$w,$s,$e,$n" slim.osm.pbf -o part.osm.pbf --overwrite
           mv part.osm.pbf slim.osm.pbf
           ls -la slim.osm.pbf
       - name: Mapa kraju (najpierw w pamięci, przy braku pamięci – na dysku)
         env:
           JAVACMD_OPTIONS: -Xmx14g
+          ID: ${{ matrix.id }}
+          BBOX: ${{ matrix.bbox }}
         run: |
           mkdir -p out
           write() {
-            osmosis --rbf file=slim.osm.pbf --mapfile-writer file=out/${{ matrix.id }}.map type=$1 threads=4 \
-              ${{ matrix.bbox && format('bbox={0}', matrix.bbox) || '' }} tag-conf-file=tag-mapping.xml label-position=true \
+            osmosis --rbf file=slim.osm.pbf --mapfile-writer file="out/$ID.map" type="$1" threads=4 \
+              "bbox=$BBOX" tag-conf-file=tag-mapping.xml label-position=true \
               skip-invalid-relations=true "comment=MudNav - dane (c) OpenStreetMap, ODbL"
           }
           start=$(date +%s)
           if ! write ram; then
             echo "Tryb w pamięci się nie zmieścił – buduję na dysku"
-            rm -f out/${{ matrix.id }}.map
+            rm -f "out/$ID.map"
             write hd
           fi
           echo "Czas budowania: $(( ($(date +%s) - start) / 60 )) min"
-          gzip -6 -k -f out/${{ matrix.id }}.map
+          gzip -6 -k -f "out/$ID.map"
           ls -la out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: maps-${{ matrix.id }}
           path: |
@@ -278,6 +282,9 @@ jobs:
   # Pasma od razu po zbudowaniu – nie czekają na kraje.
   publish-ranges:
     needs: ranges
+    permissions:
+      contents: write
+      actions: read
     uses: ./.github/workflows/publish.yml
     with:
       pattern: maps-ranges
@@ -286,6 +293,9 @@ jobs:
     needs: [ranges, countries, publish-ranges]
     # Kraje dokładamy, gdy są gotowe; pasma publikujemy nawet, gdy któryś kraj się nie zbudował.
     if: always() && needs.ranges.result == 'success' && !inputs.only_ranges
+    permissions:
+      contents: write
+      actions: read
     uses: ./.github/workflows/publish.yml
     with:
       pattern: maps-*
