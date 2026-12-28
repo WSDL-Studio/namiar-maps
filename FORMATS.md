@@ -24,7 +24,7 @@ Czas: ISO 8601 z przesunięciem strefy (`2026-11-27T20:00:00+01:00`). Współrz�
 | Katalog map | (bez pola) | `maps.json`, `latest` | `tools/manifest.py: main` | `core/maps/MapCatalog.kt: parse` | – |
 | Komentarz „MudNav” w mapie | – | `*.map`, `maps-<przebieg>` + `latest` | `maps.yml` (osmosis `comment=`) | `app/map/OfflineMaps.kt: isMudNavMap` | – |
 | Słownik znaczników mapy | – | `*.map` | `tools/tag_mapping.py`, `trails.py`, `contours.py`, `protected.py`, `extra_pois.py`, `water_labels.py` | `tools/map-style/gen_style.py`, `app/map/TrailsRenderTheme.kt` | – |
-| Link namiaru | 2 | adres `namiar://n?…` i `…/namiar/#…` | `core/share/NamiarCode.kt` (aplikacja pisze) | `docs/namiar/index.html` (strona czyta), `NamiarCode.decode` | `tools/tests/namiar-vectors.json` |
+| Link namiaru | 2 | adres `namiar://n?…` i `…/namiar/#…` | `core/share/NamiarCode.kt` (aplikacja pisze) | `docs/namiar/page.js` (strona czyta), `NamiarCode.decode` | `tools/tests/namiar-vectors.json` |
 
 Testy: `python3 -m pytest tools/tests -q` (albo każdy `python3 tools/tests/test_<x>.py` osobno) i `node tools/tests/test_namiar_page.js`.
 

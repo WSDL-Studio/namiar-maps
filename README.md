@@ -22,7 +22,7 @@ po obu stronach + nowy plik wzorcowy).
 | Kopia zamknięć szlaków z OSM | `safety.yml` | co 2 godziny | `latest` | `closures.tsv` |
 | Baza obiektów (szczyty, schroniska, drogowskazy…) – lustro z prywatnego repozytorium aplikacji | `poi-data.yml` w `mudnavprod` | codziennie w nocy | `poi-data` | `pois.tsv.gz`, `trails.tsv.gz`, `poi-data.json` |
 | Opisy z Wikipedii w 4 językach (pl, sk, cs, en): artykuł w danym języku albo tłumaczenie maszynowe Argos Translate (offline, z pamięcią tłumaczeń) | `wiki-texts.yml` | co tydzień (wtorek, po poi-data), ręcznie | `wiki-texts` | `wiki.tsv.gz`, `wiki-texts.json` |
-| Strona odbiorcy namiaru (mapa w przeglądarce, przycisk „Zainstaluj”) | GitHub Pages z `docs/` | przy każdym push na `main` | – | `docs/namiar/index.html` |
+| Strona odbiorcy namiaru (mapa w przeglądarce, przycisk „Zainstaluj”) | GitHub Pages z `docs/` | przy każdym push na `main` | – | `docs/namiar/index.html`, `docs/namiar/page.js` |
 | Diagnostyka: znaczniki OSM w prostokącie / ubezpieczenia na szlakach | `probe.yml` (pole `kind`) | ręcznie | – | podsumowanie przebiegu |
 
 Regiony map (pasma i kraje, z ramkami): `regions.json` – jedno źródło dla `maps.yml`, `tools/manifest.py` i `safety.py`.
