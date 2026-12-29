@@ -22,3 +22,8 @@ def test_snapshot_integrity():
                 except ValueError:
                     continue
                 raise AssertionError("Corrupt or inconsistent snapshot was accepted")
+
+
+if __name__ == '__main__':
+    import sys
+    golden.run_module(sys.modules[__name__])

@@ -32,6 +32,11 @@ class BundleTest(unittest.TestCase):
     def test_allowed(self):
         self.attempt()
 
+    def test_only_known_scripts_are_accepted(self):
+        self.attempt(tarfile.TarInfo("tools/mapa-proba/trails.py"))
+        with self.assertRaises(ValueError):
+            self.attempt(tarfile.TarInfo("tools/mapa-proba/other.py"))
+
     def test_bad_archive(self):
         with self.assertRaises(ValueError):
             self.attempt(bad_digest=True)
@@ -44,3 +49,7 @@ class BundleTest(unittest.TestCase):
         link.linkname = "/outside"
         with self.assertRaises(ValueError):
             self.attempt(link)
+
+
+if __name__ == "__main__":
+    unittest.main()

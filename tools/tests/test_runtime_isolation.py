@@ -21,3 +21,7 @@ class RuntimeIsolation(unittest.TestCase):
                     self.assertEqual(line.strip(), "GH_TOKEN: ${{ secrets.MAP_TOOLS_READ }}")
         vector = (actions / "vector-tiles.yml").read_text(encoding="utf-8")
         self.assertEqual(vector.count("RUNTIME_DIGEST: ${{ needs.plan.outputs.digest }}"), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
