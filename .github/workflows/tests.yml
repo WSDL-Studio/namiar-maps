@@ -55,4 +55,4 @@ jobs:
           assert set(workflow["on"]) == {"workflow_dispatch"}
           assert workflow["jobs"]["publish"]["environment"] == "eumetsat-dev"
           PY
-          python -m unittest -v test_decode test_publish_li
+          python -m unittest -v test_decode test_publish_li test_publish_clm

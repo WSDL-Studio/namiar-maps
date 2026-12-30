@@ -113,9 +113,9 @@ class Weather:
         require(res["ContentLength"] <= (MAX_INDEX if name == INDEX else MAX_BODY), "oversize object")
         return res["Body"].read(), res["ETag"]
 
-    def put(self, name, data, previous=None):
+    def put(self, name, data, previous=None, *, content_type="application/json"):
         condition = {"IfMatch": previous} if previous else {"IfNoneMatch": "*"}
-        self.s3.put_object(Bucket=BUCKET, Key=name, Body=data, ContentType="application/json", **condition)
+        self.s3.put_object(Bucket=BUCKET, Key=name, Body=data, ContentType=content_type, **condition)
 
 
 class QualityError(ValueError):
