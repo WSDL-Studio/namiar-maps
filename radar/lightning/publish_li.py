@@ -14,6 +14,7 @@ from urllib.error import HTTPError
 from decode import decode, iso, REGION, WARNINGS, require
 
 COLLECTION = "EO:EUM:DAT:0691"
+CLOUD_PROBE = "FCI-2-CLM"
 CATALOG = "https://api.eumetsat.int/data/search-products/2.0.0/os?pi=" + COLLECTION + "&format=json&c=6"
 BUCKET = "namiar-weather-public"
 PREFIX = "dev/weather/lightning/li/"
@@ -80,14 +81,14 @@ def discover(clock=time.time, get=catalog, sleep=time.sleep):
     raise RuntimeError("no complete current cycle")
 
 
-def download(product_id):
+def download(product_id, *, collection=COLLECTION):
     from eumdac import DataStore
     from eumdac.auth import Creds
     from eumdac.token import OAuth2Token
     token = OAuth2Token()
     if os.getenv("EUMDAC_USER") and os.getenv("EUMDAC_PW"):
         token.set_credentials(Creds(os.environ["EUMDAC_USER"], os.environ["EUMDAC_PW"]))
-    product = DataStore(token).get_product(COLLECTION, product_id)
+    product = DataStore(token).get_product(collection, product_id)
     with product.open() as stream:
         raw = stream.read(32 * 1024**2 + 1)
     require(0 < len(raw) <= 32 * 1024**2, "ZIP size")
@@ -205,7 +206,11 @@ def inspect_product(product, fetch=download):
 
 def run(args):
     if args == ["--inspect"]:
-        return inspect_product(os.getenv("LI_INSPECT_PRODUCT", ""))
+        product = os.getenv("LI_INSPECT_PRODUCT", "")
+        if product == CLOUD_PROBE:
+            from inspect_clm import measure
+            return measure(download)
+        return inspect_product(product)
     require(not args and not os.getenv("LI_INSPECT_PRODUCT"), "invalid mode")
     return publish(Weather(), discover(), allow_outside=os.getenv("LI_REGIONAL_TRUNCATION_DEV") == "true")
 
@@ -215,6 +220,10 @@ if __name__ == "__main__":
     try:
         require(os.getenv("LI_DEV") == "true", "disabled")
         require(bool(os.getenv("EUMDAC_USER") and os.getenv("EUMDAC_PW")), "missing credentials")
+        if sys.argv[1:] == ["--inspect"] and os.getenv("LI_INSPECT_PRODUCT") == CLOUD_PROBE:
+            # The manual cloud probe on Ubuntu has a separate time budget.
+            import signal
+            signal.alarm(60)
         print(run(sys.argv[1:]))
     except QualityError as exc:
         print(f"::error title=LI quality gate::Rejected {exc.window} flags={exc.reasons}. "
@@ -227,4 +236,5 @@ if __name__ == "__main__":
             "invalid mode", "invalid product ID", "wrong window", "wrong platform",
             "no complete current cycle", "readback mismatch", "index readback mismatch",
             "rate limited, defer to next cycle") else type(exc).__name__
-        raise SystemExit("LI publication failed: " + safe) from None
+        action = "Inspection" if sys.argv[1:] == ["--inspect"] else "LI publication"
+        raise SystemExit(action + " failed: " + safe) from None

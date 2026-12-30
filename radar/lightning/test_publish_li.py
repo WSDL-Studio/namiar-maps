@@ -1,11 +1,18 @@
 from copy import deepcopy
+from hashlib import md5
+from io import BytesIO
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+import zlib
+
+import h5py
 
 import numpy as np
 
 from test_decode import package, BODY
+import inspect_clm as clm
 import publish_li as p
 
 END = p.stamp("2026-12-18T22:40:03Z")
@@ -252,3 +259,126 @@ class Publish(unittest.TestCase):
         self.assertIn("/2.0.0/", ds.urls.get("datastore", "download product",
                                              vars={"collection_id": p.COLLECTION, "product_id": PID}))
         self.assertTrue(callable(ds.get_product(p.COLLECTION, PID).open))
+
+
+class CloudInspectionTests(unittest.TestCase):
+    def test_only_exact_explicit_inspection_can_use_clouds(self):
+        with patch.object(p, "Weather", side_effect=AssertionError("unexpected storage access")), \
+                patch.object(p, "discover", side_effect=AssertionError("unexpected discovery")), \
+                patch.object(clm, "measure", return_value="measured") as measure:
+            with patch.dict(p.os.environ, LI_INSPECT_PRODUCT="FCI-2-CLM"):
+                self.assertEqual(p.run(["--inspect"]), "measured")
+                with self.assertRaises(ValueError):
+                    p.run([])
+            for invalid in ("FCI-2-CLM ", "fci-2-clm", "FCI-2-CLM.zip"):
+                with patch.dict(p.os.environ, LI_INSPECT_PRODUCT=invalid), self.assertRaises(ValueError):
+                    p.run(["--inspect"])
+            measure.assert_called_once_with(p.download)
+
+    def test_catalog_rejects_stale_future_wrong_collection_and_bad_window(self):
+        item = cloud_item(b"test")
+        end = p.stamp(CLOUD_END)
+        self.assertEqual(clm.latest([item], end + 1920)[2], item["id"])
+        for now in (end - 1, end + 1921):
+            with self.assertRaises(ValueError):
+                clm.latest([item], now)
+        for key, value in (("parentIdentifier", p.COLLECTION), ("date", CLOUD_END + "/" + CLOUD_END),
+                           ("updated", "2026-12-30T13:30:00Z")):
+            invalid = deepcopy(item)
+            invalid["properties"][key] = value
+            with self.assertRaises(ValueError):
+                clm.latest([invalid], end + 500)
+
+    def test_orientation_against_independent_projection(self):
+        x = np.arange(1, clm.SIDE + 1) * -5.58877764e-5 + 0.155619517
+        lat, lon = np.deg2rad([[49.29, 52.23, 54.35], [19.94, 21.01, 18.65]])
+        row, col = clm.indexes(lon, lat, (x, -x), (6378137, 6356752, 35786400))
+        self.assertEqual(row.tolist(), [5021, 5101, 5158])
+        self.assertEqual(col.tolist(), [3448, 3435, 3335])
+
+    def test_in_memory_scan_and_lossless_codes(self):
+        raw = cloud_zip()
+        item = cloud_item(raw)
+        fetch = Mock(return_value=raw)
+        report = json.loads(clm.measure(fetch, lambda: [item], lambda: p.stamp(CLOUD_END) + 600))
+        fetch.assert_called_once_with(item["id"], collection=clm.COLLECTION)
+        self.assertEqual(report["unknownClearCloud"], [0, 0, 160000])
+        self.assertEqual(report["catalogLagSeconds"], 480)
+        self.assertLess(report["pngBytes"], 524288)
+        codes = np.tile(np.array([0, 1, 2, 1], dtype=np.uint8), (400, 100))
+        png = clm.png(codes)
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(zlib.decompress(png[41:-16]), np.pad(codes, ((0, 0), (1, 0))).tobytes())
+
+    def test_corruption_and_wrong_metadata_fail_closed(self):
+        raw = cloud_zip()
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            clm.unpack(raw, CLOUD_ID, "0" * 32)
+        for kwargs in ({"wrong_time": True}, {"wrong_checksum": True}, {"quality": 2},
+                       {"quality": 3}, {"state": 8}, {"wrong_axis": True}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                bad = cloud_zip(**kwargs)
+                clm.measure(Mock(return_value=bad), lambda: [cloud_item(bad)], lambda: p.stamp(CLOUD_END) + 500)
+
+    def test_unknowns_are_never_reported_as_clear(self):
+        with h5py.File(BytesIO(), "w") as f:
+            add_classes(f, 1, 1)
+            f["cloud_state"][0, :10] = np.arange(10, dtype=np.int8)
+            f["quality_overall_processing"][0, 10:13] = [0, 2, 3]
+            v = clm.classes(f, np.zeros(13, dtype=int), np.arange(13))
+            self.assertEqual(v.tolist(), [0, 1, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+
+
+CLOUD_START = "2026-12-30T12:40:00Z"
+CLOUD_END = "2026-12-30T12:50:00Z"
+CLOUD_ID = ("W_XX-EUMETSAT-Darmstadt,IMG+SAT,MTI1+FCI-2-CLM--FD--x-x---x_C_EUMT_"
+            "20261230125700_L2PF_OPE_20261230124000_20261230125000_N__O_0077_0000")
+
+
+def cloud_item(raw):
+    return {"id": CLOUD_ID, "properties": {
+        "parentIdentifier": clm.COLLECTION, "date": CLOUD_START + "/" + CLOUD_END,
+        "updated": "2026-12-30T12:58:00Z", "extraInformation": {"md5": md5(raw, usedforsecurity=False).hexdigest()}}}
+
+
+def add_classes(f, state, quality):
+    dims = [f.create_dataset(k, (clm.SIDE,)) for k in ("number_of_rows", "number_of_columns")]
+    for d in dims:
+        d.make_scale()
+    for name, labels, fill in (("cloud_state", clm.CLOUD, state),
+                               ("quality_overall_processing", clm.QUALITY, quality)):
+        enum = h5py.enum_dtype({f"{label} ({i})": i for i, label in enumerate(labels)}, basetype="i1")
+        layer = f.create_dataset(name, clm.SHAPE, dtype=enum, chunks=(47, clm.SIDE), fillvalue=fill)
+        layer.attrs["grid_mapping"] = np.bytes_("mtg_geos_projection")
+        for i, dim in enumerate(dims):
+            layer.dims[i].attach_scale(dim)
+
+
+def cloud_zip(state=3, quality=1, wrong_time=False, wrong_checksum=False, wrong_axis=False):
+    data = BytesIO()
+    with h5py.File(data, "w") as f:
+        f.attrs["product_id"] = np.bytes_("FCI2CLMFDHSI")
+        f.attrs["platform"] = np.bytes_("MTI1")
+        f.attrs["time_coverage_start"] = np.bytes_("20261230124000")
+        pr = f.create_dataset("mtg_geos_projection", data=0)
+        pr.attrs.update(grid_mapping_name=np.bytes_("geostationary"), sweep_angle_axis=np.bytes_("y"),
+                        latitude_of_projection_origin=0, longitude_of_projection_origin=0,
+                        semi_major_axis=6378137, semi_minor_axis=6356752, perspective_point_height=35786400)
+        for name, sign in (("x", -1), ("y", -1 if wrong_axis else 1)):
+            axis = f.create_dataset(name, data=np.arange(1, clm.SIDE + 1, dtype=np.int16))
+            axis.attrs.update(unit=np.bytes_("radian"), scale_factor=sign * 5.58877764e-5,
+                              add_offset=-sign * 0.155619517)
+        add_classes(f, state, quality)
+    body = data.getvalue()
+    digest = "0" * 32 if wrong_checksum else md5(body, usedforsecurity=False).hexdigest()
+    name = CLOUD_ID.replace("x-x---x", "----NC4E") + ".nc"
+    out = BytesIO()
+    with ZipFile(out, "w") as z:
+        z.writestr(name, body)
+        z.writestr("EOPMetadata.xml", f"""<root><identifier>{CLOUD_ID}</identifier>
+          <phenomenonTime><TimePeriod><beginPosition>{CLOUD_START}</beginPosition>
+          <endPosition>{CLOUD_START if wrong_time else CLOUD_END}</endPosition></TimePeriod></phenomenonTime></root>""")
+        z.writestr("manifest.xml", f"""<root><dataSection><dataObject ID="{name}">
+          <format>NetCDF</format><path>{name}</path><size>{len(body)}</size>
+          <checksum algorithm="md5">{digest}</checksum></dataObject></dataSection></root>""")
+    return out.getvalue()
