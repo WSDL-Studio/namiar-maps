@@ -74,3 +74,20 @@ to accept `outside` as the sole exception. No L1b warning can be waived. The pub
 retains the original selected rows and timestamps, and keeps `coverageVerified=false`. The offline decoder
 continues to report the original warning. Unset the variable or set it to `false` to restore the full-disk gate
 on the next dispatch. No historical observation is written by inspection or backfilled by this switch.
+
+## One-off FCI cloud mask measurement
+
+On **main** in **EUMETSAT lightning DEV**, enter exactly `FCI-2-CLM` in **inspect_product**.
+An empty input runs normal LI publication. The special value selects the existing read-only
+inspection step under `LI_DEV` and `eumetsat-dev` and gives it no R2 credentials. No scheduler
+change, new dependency, cloud publication or recurring cloud requests. Do not enter credentials
+or URLs. This is a manual measurement only. A future cloud publisher requires separate approval.
+
+The probe chooses the latest completed [0678](https://data.eumetsat.int/product/EO:EUM:DAT:0678)
+window up to 32 minutes old, checks the ZIP, XML and NetCDF, then converts the regional mask
+to a 400 × 400 grayscale PNG in memory. Quality 1 and class 1 mean clear, quality 1 and classes
+2–3 mean cloud. Other recognized combinations mean unknown. The image is discarded.
+The output contains UTC window end, catalogue lag, scan age, sizes, counts and timings only.
+`milliseconds.total` covers discovery through encoding, including EUMDAC authentication and transfer.
+It excludes job setup, tests, module startup and any downstream delivery. The Ubuntu command times
+out after 60 seconds. A failed probe must not trigger a retry as a blank dispatch.
