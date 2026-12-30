@@ -98,6 +98,45 @@ def test_clean():
     assert w.clean("a\tb\nc  ( ) d") == "a b c d"
 
 
+def test_resume_completed_batches_and_replay_continuations():
+    from contextlib import closing
+    from unittest.mock import patch
+
+    keys = ["pl:Giewont", "sk:Pilsko"]
+    expected = w.collect(keys, fetch=fake_fetch)
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "articles.db")
+        with closing(w.open_checkpoint(path)) as db:
+            with patch.object(w.time, "monotonic", side_effect=[1, 3]):
+                try:
+                    w.collect(keys, fake_fetch, db, deadline=2)
+                except w.CollectionDeadline:
+                    pass
+                else:
+                    raise AssertionError("Expected the first pass to stop")
+            assert db.execute("SELECT COUNT(*) FROM batches").fetchone()[0] == 1
+        with closing(w.open_checkpoint(path)) as db:
+            calls.clear()
+            assert w.collect(keys, fake_fetch, db) == expected
+            assert not any("pl.wikipedia" in u and "Giewont" in u for u in calls)
+            calls.clear()
+            assert w.collect(keys, fake_fetch, db) == expected and not calls
+            # A continuation interrupted in the middle must not be stored.
+            count = db.execute("SELECT COUNT(*) FROM batches").fetchone()[0]
+            def continued(url):
+                return {"query": {"pages": []}, "continue": {"offset": 1}}
+            with patch.object(w.time, "monotonic", side_effect=[1, 3]):
+                try:
+                    w.query_all("pl", ["New"], continued, True, db, deadline=2)
+                except w.CollectionDeadline:
+                    pass
+                else:
+                    raise AssertionError("Missing deadline on continuation")
+            assert db.execute("SELECT COUNT(*) FROM batches").fetchone()[0] == count
+            w.query_all("pl", ["New"], fake_fetch, True, db)
+            assert len(calls) == 1
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

@@ -1,5 +1,8 @@
 """The workflows must run only code that is fixed by a hash (no network, no packages needed)."""
+import hashlib
 import re
+import runpy
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +15,19 @@ def pins(path):
 
 
 class WorkflowPins(unittest.TestCase):
+    def test_skip_only_verified_unchanged_files(self):
+        changed = runpy.run_path(str(GITHUB / "actions/release-upload/changed.py"))["changed"]
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "region.map"
+            file.write_bytes(b"map")
+            remote = dict(name=file.name, state="uploaded", size=3, digest="sha256:" + hashlib.sha256(b"map").hexdigest())
+            self.assertEqual(list(changed([file], [remote])), [])
+            for overrides in (dict(size=4), dict(state="starter"), dict(digest=None), dict(name="other")):
+                self.assertEqual(list(changed([file], [dict(remote, **overrides)])), [file])
+            file.write_bytes(b"new")
+            self.assertEqual(list(changed([file], [remote])), [file])
+            self.assertEqual(list(changed([file], [])), [file])
+
     def test_actions_are_pinned_to_a_commit(self):
         for f in FILES:
             for ref in re.findall(r"^\s*(?:- )?uses:\s*(\S+)", f.read_text(encoding="utf-8"), re.M):
