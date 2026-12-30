@@ -76,6 +76,35 @@ class Tests(unittest.TestCase):
         self.assertEqual(c["from"].tolist(), [181, 0, 0])
         self.assertEqual(c["gust"].tolist(), [13]*3)
 
+    def test_existing_icon_target_allows_retries_and_blocks_rollback(self):
+        run = T.replace(hour=21, minute=0)
+        with (patch.object(icon, "Store") as factory,
+              patch.object(icon, "now", return_value=T),
+              patch.object(icon, "get", return_value=b"PT024H00M.grib2"),
+              patch.object(icon, "build", return_value=({}, {})) as build,
+              patch.object(icon, "publish") as publish):
+            store = factory.return_value
+            store.prefix = "dev/weather/icon-eu/"
+            for offset in (-3, 0, 3):
+                with self.subTest(offset=offset):
+                    store.reset_mock()
+                    build.reset_mock()
+                    publish.reset_mock()
+                    previous = publication.encode({"runTime": icon.iso(run + offset * icon.HOUR)})
+                    store.get.side_effect = [(None, None), (previous, "target-etag")]
+                    if offset > 0:
+                        with self.assertRaisesRegex(ValueError, "older target"):
+                            icon.main()
+                        store.put.assert_not_called()
+                        build.assert_not_called()
+                        publish.assert_not_called()
+                    else:
+                        icon.main()
+                        store.put.assert_called_once_with(
+                            "target.json", publication.encode({"runTime": icon.iso(run)}), "target-etag")
+                        self.assertEqual(build.call_args.args[0], run)
+                        publish.assert_called_once_with(store, {}, {}, None, icon.check)
+
     def test_wrong_grib(self):
         with self.assertRaises(ValueError):
             icon.decode(b"invalid", "U_10M", 1, T)
