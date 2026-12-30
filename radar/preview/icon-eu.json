@@ -1,0 +1,18 @@
+{
+  "pl": {
+    "attribution": "Źródło: Deutscher Wetterdienst · ICON-EU · CC BY 4.0",
+    "changes": "Namiar: wycinek, zmiana siatki, przyrosty opadu, udziały faz, wiatr i kodowanie 8-bitowe."
+  },
+  "en": {
+    "attribution": "Source: Deutscher Wetterdienst · ICON-EU · CC BY 4.0",
+    "changes": "Namiar: regional crop, regridding, precipitation increments, phase fractions, wind processing and 8-bit encoding."
+  },
+  "cs": {
+    "attribution": "Zdroj: Deutscher Wetterdienst · ICON-EU · CC BY 4.0",
+    "changes": "Namiar: výřez, změna mřížky, přírůstky srážek, podíly skupenství, vítr a 8bitové kódování."
+  },
+  "sk": {
+    "attribution": "Zdroj: Deutscher Wetterdienst · ICON-EU · CC BY 4.0",
+    "changes": "Namiar: výrez, zmena mriežky, prírastky zrážok, podiely skupenstiev, vietor a 8-bitové kódovanie."
+  }
+}

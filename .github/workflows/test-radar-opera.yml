@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - "radar/opera/**"
+      - "radar/preview/**"
+      - ".github/requirements/*txt"
+      - ".github/workflows/opera-dev.yml"
+      - ".github/workflows/icon-eu-dev.yml"
       - "tools/radar.py"
       - ".github/workflows/test-radar-opera.yml"
 
@@ -25,3 +29,7 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r ../../.github/requirements/opera.txt
           python -m unittest -v test_convert test_publish
+      - name: Test independent weather previews
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r .github/requirements/icon-eu.txt
+          python -m unittest discover -s radar/preview

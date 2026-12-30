@@ -1,0 +1,2 @@
+-r preview.txt
+imagecodecs==2026.11.11 --hash=sha256:5d0869fa162667dbebc38e240dc488d23dd2d59ac2007fa0b002adf658b8fa04

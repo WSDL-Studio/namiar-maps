@@ -33,3 +33,20 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
         run: python radar/opera/publish.py --r2-dev
+      # DEV only. The previous OPERA commit is already complete and verified.
+      - name: Correlate fresh DEV scans with lightning
+        id: cells
+        if: vars.STORM_CELLS_R2_DEV == 'true' || vars.STORM_CELLS_R2_DEV == ''
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          STORM_CELLS_R2_DEV: "true"
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r .github/requirements/preview.txt
+          timeout 35s python radar/preview/storm.py
+      - name: Report independent storm availability
+        if: always() && steps.cells.outcome == 'failure'
+        run: echo "::warning::Storm cells unavailable. Check the correlation step."

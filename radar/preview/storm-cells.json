@@ -1,0 +1,18 @@
+{
+  "pl": {
+    "attribution": "EUMETNET OPERA CIRRUS · Zawiera zmodyfikowane dane EUMETSAT Meteosat z {year} r. · CC BY 4.0",
+    "changes": "Namiar: wycinek, zmiana siatki i kodowania, wybór błysków, grupowanie echa i pomiar ruchu."
+  },
+  "en": {
+    "attribution": "EUMETNET OPERA CIRRUS · Contains modified EUMETSAT Meteosat data {year} · CC BY 4.0",
+    "changes": "Namiar: crop, regridding, recoding, flash selection, echo clustering and motion estimation."
+  },
+  "cs": {
+    "attribution": "EUMETNET OPERA CIRRUS · Obsahuje upravená data EUMETSAT Meteosat z roku {year} · CC BY 4.0",
+    "changes": "Namiar: výřez, změna mřížky a kódování, výběr blesků, seskupení odrazů a odhad pohybu."
+  },
+  "sk": {
+    "attribution": "EUMETNET OPERA CIRRUS · Obsahuje upravené údaje EUMETSAT Meteosat z roku {year} · CC BY 4.0",
+    "changes": "Namiar: výrez, zmena mriežky a kódovania, výber bleskov, zoskupenie odrazov a odhad pohybu."
+  }
+}
