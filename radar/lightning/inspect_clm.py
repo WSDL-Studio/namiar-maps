@@ -1,4 +1,4 @@
-"""Measure one authenticated full-disk FCI cloud mask. No storage or publication."""
+"""Decode one authenticated FCI cloud mask and measure the regional conversion."""
 from datetime import datetime, timezone
 from hashlib import md5
 from io import BytesIO
@@ -169,10 +169,8 @@ def png(codes):
             + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
 
 
-def measure(download, get=catalog, clock=time.time):
-    times = [time.perf_counter()]
-    end, updated, product, digest = latest(get(), clock())
-    times.append(time.perf_counter())
+def convert(candidate, download, times, clock=time.time):
+    end, updated, product, digest = candidate
     raw = download(product, collection=COLLECTION)
     times.append(time.perf_counter())
     data = unpack(raw, product, digest)
@@ -185,12 +183,20 @@ def measure(download, get=catalog, clock=time.time):
         times.append(time.perf_counter())
         codes = classes(f, *coords)
     times.append(time.perf_counter())
-    size = len(png(codes))
+    image = png(codes)
     times.append(time.perf_counter())
     phases = ("catalog", "authDownload", "verifyUnpack", "geometry", "classify", "png")
     ms = {k: round((b - a) * 1000) for k, a, b in zip(phases, times, times[1:])}
     ms["total"] = round((times[-1] - times[0]) * 1000)
-    return json.dumps({"source": COLLECTION, "end": iso(end), "catalogLagSeconds": round(updated - end),
-                       "ageSeconds": round(clock() - end), "zipBytes": len(raw), "netcdfBytes": len(data),
-                       "pngBytes": size, "unknownClearCloud": np.bincount(codes.ravel(), minlength=3).tolist(),
-                       "milliseconds": ms}, sort_keys=True)
+    return image, {"source": COLLECTION, "end": iso(end), "catalogLagSeconds": round(updated - end),
+                   "ageSeconds": round(clock() - end), "zipBytes": len(raw), "netcdfBytes": len(data),
+                   "pngBytes": len(image), "unknownClearCloud": np.bincount(codes.ravel(), minlength=3).tolist(),
+                   "milliseconds": ms}
+
+
+def measure(download, get=catalog, clock=time.time):
+    times = [time.perf_counter()]
+    candidate = latest(get(), clock())
+    times.append(time.perf_counter())
+    _, report = convert(candidate, download, times, clock)
+    return json.dumps(report, sort_keys=True)

@@ -78,10 +78,8 @@ on the next dispatch. No historical observation is written by inspection or back
 ## One-off FCI cloud mask measurement
 
 On **main** in **EUMETSAT lightning DEV**, enter exactly `FCI-2-CLM` in **inspect_product**.
-An empty input runs normal LI publication. The special value selects the existing read-only
-inspection step under `LI_DEV` and `eumetsat-dev` and gives it no R2 credentials. No scheduler
-change, new dependency, cloud publication or recurring cloud requests. Do not enter credentials
-or URLs. This is a manual measurement only. A future cloud publisher requires separate approval.
+An empty input runs normal LI publication and, if enabled, the subsequent cloud step. The special value selects the existing read-only
+inspection step under `LI_DEV` and `eumetsat-dev` and gives it no R2 credentials. The inspection never publishes. Do not enter credentials or URLs.
 
 The probe chooses the latest completed [0678](https://data.eumetsat.int/product/EO:EUM:DAT:0678)
 window up to 32 minutes old, checks the ZIP, XML and NetCDF, then converts the regional mask
@@ -91,3 +89,21 @@ The output contains UTC window end, catalogue lag, scan age, sizes, counts and t
 `milliseconds.total` covers discovery through encoding, including EUMDAC authentication and transfer.
 It excludes job setup, tests, module startup and any downstream delivery. The Ubuntu command times
 out after 60 seconds. A failed probe must not trigger a retry as a blank dispatch.
+
+## Optional DEV cloud publication
+
+Set the repository Actions variable `FCI_CLM_DEV` to exactly `true` to enable the cloud step
+after successful LI publication in the protected main workflow. To stop it, remove that variable
+or set it to `false` before the next dispatch. Leave `LI_DEV` unchanged. The existing clock
+drives both observations. No additional scheduler or production path is used.
+
+The optional step skips late starts after 300 seconds, runs for at most 60 seconds and reports
+failures independently of LI. Check its step outcome and the `CLM verified` log line, even on a
+green run. The job checks the latest complete scan once. Duplicates and older scans are skipped.
+A new regional PNG is read back before conditionally replacing and verifying
+`dev/weather/clouds/fci/manifest.json` in the weather bucket. Only the manifest defines the rolling
+three-hour history. Unreferenced PNGs are not removed by this publisher.
+No source archive is published. Freshness is evaluated at publication and must be recalculated
+from the observation time by readers. Access through the DEV Worker requires a separate rollout.
+
+Run `python -m unittest test_decode test_publish_li test_publish_clm` offline before changes.

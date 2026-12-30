@@ -25,6 +25,10 @@ jobs:
       run:
         working-directory: radar/lightning
     steps:
+      - name: Record job start for optional work
+        run: echo "DEV_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+        working-directory: .
+        continue-on-error: true
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -57,3 +61,24 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
         run: python publish_li.py
+      - name: Publish optional FCI cloud mask after verified lightning
+        if: success() && inputs.inspect_product == '' && vars.FCI_CLM_DEV == 'true'
+        continue-on-error: true
+        env:
+          FCI_CLM_DEV: ${{ vars.FCI_CLM_DEV }}
+          LI_DEV: ${{ vars.LI_DEV }}
+          EUMDAC_HOME: ${{ runner.temp }}/eumdac-clm
+          EUMDAC_USER: ${{ secrets.EUMDAC_USER }}
+          EUMDAC_PW: ${{ secrets.EUMDAC_PW }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+        run: |
+          if (( $(date +%s) - DEV_JOB_START > 300 )); then
+            echo "::warning::Skipping clouds to preserve the lightning job budget"
+            exit 0
+          fi
+          timeout -k 2s 60s python publish_clm.py || {
+            echo "::warning::Cloud publication failed or timed out after lightning finished"
+            exit 1
+          }
