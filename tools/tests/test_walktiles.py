@@ -126,6 +126,30 @@ def test_golden_catalog():
     check('walk-tiles.json', json.dumps(cat, indent=1) + '\n')
 
 
+def test_complete_way_bands_and_fallback():
+    import contextlib
+    import subprocess
+    from pathlib import Path
+    from unittest.mock import patch
+
+    configs = []
+    def extract(args, check):
+        assert check and args[3] == "complete_ways"
+        if "-c" in args:
+            configs.append(json.loads(Path(args[5]).read_text(encoding="utf-8"))["extracts"])
+            if len(configs) == 1:
+                raise subprocess.CalledProcessError(1, args)
+
+    with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+        with patch("subprocess.run", side_effect=extract) as run:
+            walktiles.split_bands("poland", ["47.5,49.5", "49.5,51.0", "51.0,52.5", "52.5,55.0"])
+            assert run.call_count == 4
+            assert run.call_args_list[1].args[0][5] == "12.0,47.45,24.5,49.55"
+        assert [x["bbox"] for pair in configs for x in pair] == [
+            [12, 47.45, 24.5, 49.55], [12, 49.45, 24.5, 51.05],
+            [12, 50.95, 24.5, 52.55], [12, 52.45, 24.5, 55.05]]
+
+
 if __name__ == '__main__':
     import sys
     golden.run_module(sys.modules[__name__])

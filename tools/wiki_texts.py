@@ -24,7 +24,9 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
+from contextlib import closing, nullcontext
 import time
 import urllib.parse
 
@@ -92,11 +94,28 @@ def write(path, rows):
 
 # --- Wikipedia (MediaWiki API: extracts + langlinks, po 20 tytułów) ---------------------------------------------------
 
-def query_all(lang, titles, fetch, with_links):
-    """{tytuł z zapytania: (tytuł artykułu, wstęp, {język: tytuł})} – przekierowania i normalizacja rozwiązane."""
+class CollectionDeadline(TimeoutError):
+    """Stop before a new request and let the next worker resume the same snapshot."""
+
+
+def open_checkpoint(path):
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE IF NOT EXISTS batches (key TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+    return db
+
+
+def query_all(lang, titles, fetch, with_links, checkpoint=None, deadline=None):
+    """Checkpoint only complete batches, including redirects and all continuation pages."""
     result = {}
     for i in range(0, len(titles), BATCH):
         part = titles[i : i + BATCH]
+        key = json.dumps([lang, with_links, part], ensure_ascii=False)
+        if checkpoint is not None:
+            saved = checkpoint.execute("SELECT payload FROM batches WHERE key=?", (key,)).fetchone()
+            if saved is not None:
+                result.update({title: tuple(value) for title, value in json.loads(saved[0]).items()})
+                continue
+        batch = {}
         params = {
             "action": "query", "format": "json", "formatversion": "2", "redirects": "1", "maxlag": "5",
             "prop": "extracts|langlinks" if with_links else "extracts",
@@ -107,7 +126,11 @@ def query_all(lang, titles, fetch, with_links):
         pages, alias, cont = {}, {}, {}
         while True:
             url = f"https://{lang}.wikipedia.org/w/api.php?" + urllib.parse.urlencode({**params, **cont})
+            if deadline is not None and time.monotonic() >= deadline:
+                raise CollectionDeadline("Article collection budget exhausted")
             data = fetch(url)
+            if "error" in data or "query" not in data:
+                raise ValueError("Invalid Wikipedia response")
             q = data.get("query", {})
             for kind in ("normalized", "redirects"):
                 for n in q.get(kind, []):
@@ -130,7 +153,13 @@ def query_all(lang, titles, fetch, with_links):
                 final = alias.get(final, final)
             if final in pages:
                 p = pages[final]
-                result[t] = (final, clean(p["extract"]), p["links"])
+                batch[t] = (final, clean(p["extract"]), p["links"])
+        if checkpoint is not None:
+            with checkpoint:
+                checkpoint.execute("INSERT INTO batches VALUES (?, ?)", (key, json.dumps(batch, ensure_ascii=False)))
+        result.update(batch)
+        if (i // BATCH + 1) % 250 == 0:
+            log(f"{lang}: processed {i + len(part)} of {len(titles)} titles")
     return result
 
 
@@ -146,7 +175,7 @@ def wiki_fetch(url):
     raise RuntimeError("Wikipedia przeciążona (maxlag)")
 
 
-def collect(keys, fetch=wiki_fetch):
+def collect(keys, fetch=wiki_fetch, checkpoint=None, deadline=None):
     """{klucz: {język: (tytuł, tekst)}} – teksty natywne z Wikipedii."""
     by_lang = {}  # język → {tytuł do zapytania: [klucze]}
     for k in keys:
@@ -159,7 +188,9 @@ def collect(keys, fetch=wiki_fetch):
     for lang, titles in sorted(by_lang.items()):
         log(f"{lang}: {len(titles)} artykułów")
         try:
-            found = query_all(lang, sorted(titles), fetch, with_links=True)
+            found = query_all(lang, sorted(titles), fetch, True, checkpoint, deadline)
+        except (CollectionDeadline, sqlite3.Error):
+            raise
         except Exception as ex:  # noqa: BLE001
             if lang in LANGS:
                 raise  # bez własnej Wikipedii wynik byłby niepełny – lepiej zostawić poprzednie wydanie
@@ -177,7 +208,7 @@ def collect(keys, fetch=wiki_fetch):
         if not titles:
             continue
         log(f"{l}: {len(titles)} odpowiedników")
-        for t, (final, extract, _) in query_all(l, titles, fetch, with_links=False).items():
+        for t, (final, extract, _) in query_all(l, titles, fetch, False, checkpoint, deadline).items():
             if extract:
                 for key in wanted[l][t]:
                     native.setdefault(key, {})[l] = (final, extract)
@@ -355,25 +386,44 @@ def main(argv=None):
         return
     ap.add_argument("--pois", required=True)
     ap.add_argument("--previous")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out")
+    ap.add_argument("--checkpoint")
+    ap.add_argument("--collect-only", action="store_true")
+    ap.add_argument("--collect-min", type=float)
     ap.add_argument("--budget-min", type=float, default=240)
     ap.add_argument("--no-translate", action="store_true")
     a = ap.parse_args(argv)
-    start = time.time()
+    if a.collect_only and not a.checkpoint:
+        ap.error("--collect-only requires --checkpoint")
+    if not a.collect_only and not a.out:
+        ap.error("--out is required for publication")
+    deadline = None if a.collect_min is None else time.monotonic() + 60 * a.collect_min
     keys = keys_from_pois(a.pois)
     log(f"artykułów w bazie: {len(keys)}")
-    native = collect(keys)
+    with closing(open_checkpoint(a.checkpoint)) if a.checkpoint else nullcontext() as db:
+        try:
+            native = collect(keys, checkpoint=db, deadline=deadline)
+        except (CollectionDeadline, OSError, RuntimeError) as error:
+            if not a.collect_only:
+                raise
+            log("Saved completed batches for the next job", type(error).__name__)
+            return
+    if a.collect_only:
+        return
+    start = time.time()
+    if deadline is not None:
+        a.budget_min = min(a.budget_min, max(0, deadline - time.monotonic()) / 60)
     rows, todo = plan(keys, native, read_previous(a.previous))
     log(f"natywnych i z pamięci: {len(rows)}, do tłumaczenia: {len(todo)}")
     if todo and not a.no_translate:
         run_translations(rows, todo, Argos(), start + a.budget_min * 60)
+    if not rows:
+        sys.exit("Empty article set")
     write(a.out, rows)
     stats = {l: {"n": 0, "m": 0} for l in LANGS}
     for r in rows:
         stats[r[1]][r[2]] += 1
     log("wynik:", json.dumps(stats), f"{os.path.getsize(a.out)} B")
-    if not rows:
-        sys.exit("pusty wynik – nie publikujemy")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,10 @@ description: >
   osm-<kraj> na jeden dzień. Dane pobierane raz na przebieg – Geofabrik dławi kilka równoległych pobrań tego samego pliku
   (wcześniej Polskę pobierały cztery zadania naraz i trwało to ponad godzinę); pozostałe zadania biorą plik z artefaktu.
 inputs:
+  upload-country:
+    description: Store the full country extract for downstream consumers
+    required: false
+    default: "true"
   country:
     description: "Nazwa wyciągu Geofabrik w katalogu europe/ (poland, czech-republic, slovakia)"
     required: true
@@ -25,6 +29,7 @@ runs:
         done
         ls -la "$c.osm.pbf"; date -u +%T
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      if: inputs.upload-country == 'true'
       with:
         name: osm-${{ inputs.country }}
         path: ${{ inputs.country }}.osm.pbf

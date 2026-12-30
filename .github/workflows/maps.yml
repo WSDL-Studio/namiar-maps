@@ -35,6 +35,8 @@ on:
       - "!tools/cosmo.py"
       - "!tools/imgw_http.py"
       - "!tools/tests/**"
+      # Only the separate vector pipeline consumes this helper. Keep its own validation workflow.
+      - "!tools/fetch_map_runtime.py"
 
 permissions:
   contents: read

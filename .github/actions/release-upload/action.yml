@@ -51,5 +51,22 @@ runs:
           fi
         done
         [ ${#list[@]} -gt 0 ] || { echo "::error::nic do wgrania"; exit 1; }
-        printf '%s\n' "${list[@]}" | xargs -r -n 50 gh release upload "$TAG" --clobber
-        echo "wgrane do $TAG: ${#list[@]} plików"
+        # Existing offline maps are large. Reuse only an exact uploaded asset with a GitHub digest.
+        if [[ "$TAG" == latest && -f maps.json ]]; then
+          meta=$(mktemp)
+          if gh release view "$TAG" --json assets > "$meta"; then
+            python3 -I "$GITHUB_ACTION_PATH/changed.py" "$meta" "${list[@]}" > "$meta.changed"
+            mapfile -d '' -t list < "$meta.changed"
+          fi
+        fi
+        # A legacy client can fetch the index immediately, so upload it after all map data.
+        data=()
+        index=""
+        for path in "${list[@]}"; do
+          if [[ "$path" == maps.json ]]; then index="$path"; else data+=("$path"); fi
+        done
+        if (( ${#data[@]} )); then
+          printf '%s\0' "${data[@]}" | xargs -0 -r -n 50 gh release upload "$TAG" --clobber
+        fi
+        if [[ -n "$index" ]]; then gh release upload "$TAG" "$index" --clobber; fi
+        echo "Uploaded to $TAG: ${#list[@]} files"

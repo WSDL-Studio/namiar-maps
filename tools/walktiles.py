@@ -216,7 +216,46 @@ def from_osm(src, s, w, n, e):
     return lat, lon, ele, ways.edges
 
 
+def split_bands(country, bands):
+    """Read each country once per extraction pass, preserving the original edge margins."""
+    import subprocess
+    from pathlib import Path
+
+    if country not in ("poland", "czech-republic", "slovakia") or len(bands) != 4:
+        raise ValueError("Expected three supported countries and four routing bands")
+    extracts = []
+    edge = 47.5
+    for index, band in enumerate(bands):
+        south, north = map(float, band.split(","))
+        if south != edge or not south < north <= 55 or north * 2 % 1:
+            raise ValueError("Invalid routing band")
+        edge = north
+        folder = Path(str(index))
+        folder.mkdir(exist_ok=True)
+        extracts.append({"output": str(folder / f"band-{country}.osm.pbf"),
+                         "bbox": [12.0, south - 0.05, 24.5, north + 0.05]})
+    if edge != 55:
+        raise ValueError("Incomplete routing coverage")
+    config = Path("routing-bands.json")
+    # Bound peak memory. If the combined index cannot fit, use the original single-band path.
+    for offset in (0, 2):
+        pair = extracts[offset:offset + 2]
+        config.write_text(json.dumps({"extracts": pair}), encoding="utf-8")
+        try:
+            subprocess.run(["osmium", "extract", "-s", "complete_ways", "-c", str(config),
+                            f"{country}.osm.pbf", "--overwrite"], check=True)
+        except subprocess.CalledProcessError:
+            print("Retrying separate extractions for", country, offset)
+            for part in pair:
+                bounds = ",".join(map(str, part["bbox"]))
+                subprocess.run(["osmium", "extract", "-s", "complete_ways", "-b", bounds,
+                                f"{country}.osm.pbf", "-o", part["output"], "--overwrite"], check=True)
+
+
 def main(argv):
+    if argv[1] == "bands":
+        split_bands(argv[2], json.loads(argv[3]))
+        return
     if argv[1] == 'catalog':
         c = catalog(argv[2], argv[4], argv[5] if len(argv) > 5 else None)
         json.dump(c, open(argv[3], 'w', encoding='utf-8'), indent=1)

@@ -21,6 +21,10 @@ jobs:
   download:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    outputs:
+      bands: ${{ steps.bands.outputs.list }}
+    env:
+      WALK_BANDS: '["47.5,49.5", "49.5,51.0", "51.0,52.5", "52.5,55.0"]'
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +34,52 @@ jobs:
       - uses: ./.github/actions/osm-download
         with:
           country: ${{ matrix.country }}
+          upload-country: "false"
+      - name: Extract all routing bands together using complete ways
+        id: bands
+        env:
+          COUNTRY: ${{ matrix.country }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          python3 tools/walktiles.py bands "$COUNTRY" "$WALK_BANDS"
+          echo "list=$WALK_BANDS" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: routing-${{ fromJSON(env.WALK_BANDS)[0] }}-${{ matrix.country }}
+          path: 0/band-${{ matrix.country }}.osm.pbf
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: routing-${{ fromJSON(env.WALK_BANDS)[1] }}-${{ matrix.country }}
+          path: 1/band-${{ matrix.country }}.osm.pbf
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: routing-${{ fromJSON(env.WALK_BANDS)[2] }}-${{ matrix.country }}
+          path: 2/band-${{ matrix.country }}.osm.pbf
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: routing-${{ fromJSON(env.WALK_BANDS)[3] }}-${{ matrix.country }}
+          path: 3/band-${{ matrix.country }}.osm.pbf
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
   tiles:
     needs: download
@@ -39,14 +89,14 @@ jobs:
       fail-fast: false
       matrix:
         # Build latitude bands in parallel, aligned to the 0.5-degree tile grid.
-        band: ["47.5,49.5", "49.5,51.0", "51.0,52.5", "52.5,55.0"]
+        band: ${{ fromJSON(needs.download.outputs.bands) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Set up map tools
         uses: ./.github/actions/map-tools
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: osm-*
+          pattern: routing-${{ matrix.band }}-*
           merge-multiple: true
       - name: Build tiles for band ${{ matrix.band }}
         env:
@@ -56,11 +106,8 @@ jobs:
           set -x
           IFS=, read S N <<< "$BAND"
           W=12.0; E=24.5
-          # Include complete ways at the edges of the band to preserve shared tile nodes.
-          bs=$(python3 -c "print($S-0.05)"); bn=$(python3 -c "print($N+0.05)")
           for c in poland czech-republic slovakia; do
-            osmium extract -b "$W,$bs,$E,$bn" -s complete_ways "$c.osm.pbf" -o "band-$c.osm.pbf" --overwrite
-            rm "$c.osm.pbf"
+            test -s "band-$c.osm.pbf"
           done
           # The extracts may have different dates. Keep the latest version of each cross-border feature.
           osmium apply-changes band-poland.osm.pbf band-czech-republic.osm.pbf band-slovakia.osm.pbf -o band.osm.pbf
@@ -79,6 +126,8 @@ jobs:
         with:
           name: walktiles-${{ strategy.job-index }}
           path: tiles/*.mnwt
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 3
 
   publish:
