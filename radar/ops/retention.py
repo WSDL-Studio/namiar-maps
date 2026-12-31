@@ -124,8 +124,18 @@ def protect(source, doc, timeline=False):
     return refs
 
 
+REGIONAL = {"mask", "tops", "icon", "sky"}
+
+
+def location(store, source):
+    if not getattr(store, "regional", False):
+        return ROOTS[source]
+    check(source in REGIONAL)
+    return ROOTS[source].replace("dev/weather/", "dev/weather/regional/")
+
+
 def pointers(store, source, verify_at=None):
-    root = ROOTS[source]
+    root = location(store, source)
     names = ["current.json" if source == "imgw" else "manifest.json"]
     if source == "icon":
         names.append("timeline.json")
@@ -164,7 +174,7 @@ def pointers(store, source, verify_at=None):
 
 
 def inventory(store, source, now, protected, removed=()):
-    root = ROOTS[source]
+    root = location(store, source)
     prefix = root + "frames/"
     seen, old = set(), {}
     total = ignored = 0
@@ -209,7 +219,7 @@ def sweep(store, source, now, previous=None, apply=False):
             keys = sorted(old, key=lambda k: (old[k][0], k))[:MAX_KEYS]
             check(keys and not protected.intersection(keys) and all(valid(source, k) for k in keys))
             check(pointers(store, source) == (current, tags))
-            store.delete([ROOTS[source] + k for k in keys])
+            store.delete([location(store, source) + k for k in keys])
             report.update(deleted=len(keys), deletedBytes=sum(old[k][1] for k in keys))
             check(pointers(store, source) == (current, tags))
             inventory(store, source, now, protected, keys)
@@ -225,7 +235,8 @@ def emit(report):
 
 
 class Remote:
-    def __init__(self):
+    def __init__(self, regional=False):
+        self.regional = regional
         account = os.environ['R2_ACCOUNT_ID']
         check(re.fullmatch('[0-9a-f]{32}', account))
         self.endpoint = 'https://' + account + '.r2.cloudflarestorage.com'
@@ -305,26 +316,43 @@ def run(phase, now):
     if switch not in ("audit", "apply", "") or (phase == "before" and not due(writer, now)):
         return
     identity = [writer, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], os.environ["GITHUB_SHA"]]
-    for source in WRITERS[writer]:
-        file = Path(os.environ["RUNNER_TEMP"]) / ("weather-snapshot-" + source + ".json")
+
+    def process(source, regional):
+        label = ("regional-" if regional else "") + source
+        file = Path(os.environ["RUNNER_TEMP"]) / ("weather-snapshot-" + label + ".json")
         try:
             if phase == "before":
-                refs, _ = pointers(Remote(), source)
+                refs, _ = pointers(Remote(regional), source)
                 with file.open("x") as out:
                     json.dump(dict(job=identity, frames=sorted(refs), time=now.isoformat()), out)
-                continue
+                return
             if not file.exists() or (source in ("cells", "icon", "sky", "mask", "tops") and
                                      os.getenv("RESULT_"+source.upper()) != "success"):
-                continue
+                return
             snapshot = json.loads(file.read_bytes())
             age = now - dt.datetime.fromisoformat(snapshot["time"])
             check(snapshot["job"] == identity and dt.timedelta() <= age <= dt.timedelta(minutes=24))
             refs = set(snapshot["frames"])
             check(refs and all(valid(source, k) for k in refs))
-            emit(sweep(Remote(), source, now, refs, enabled(source, switch)))
+            report = sweep(Remote(regional), source, now, refs, enabled(source, switch))
+            emit(dict(report, source=label))
         except Exception as exc:
             # Do not log account details, paths, response bodies or credentials.
-            print(f"::warning::Weather retention {phase} incomplete for {source} ({type(exc).__name__})", flush=True)
+            print(f"::warning::Weather retention {phase} incomplete for {label} ({type(exc).__name__})", flush=True)
+
+
+    # Both inventories run under the existing writer lock and timeout. No cross-grid deletes.
+    def sweep_group(regional):
+        for source in WRITERS[writer]:
+            if not regional or source in REGIONAL:
+                process(source, regional)
+
+    if REGIONAL.intersection(WRITERS[writer]):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(sweep_group, (False, True)))
+    else:
+        sweep_group(False)
 
 
 if __name__ == "__main__":

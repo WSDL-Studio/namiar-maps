@@ -30,6 +30,21 @@ class Clouds(unittest.TestCase):
         return c.publish(self.store, lambda: [cloud_item(self.raw)], lambda *a, **k: self.raw,
                          lambda: self.end + age)
 
+    def test_two_independent_grids_one_download(self):
+        raw = self.raw
+        catalog = Mock(return_value=[cloud_item(raw)])
+        with patch.object(c, "download", return_value=raw) as fetch:
+            c.dual(self.store, lambda *a, **k: c.publish(*a, **k, clock=lambda: self.end + 600), catalog)
+            self.assertEqual(fetch.call_count, 1)
+            catalog.assert_called_once()
+        for root, dims in ((c.PREFIX, (400, 400)), ("dev/weather/regional/clouds/fci/", (464, 480))):
+            layer, = json.loads(self.store.items[root + "manifest.json"])["layers"]
+            self.assertEqual((layer["grid"]["width"], layer["grid"]["height"]), dims)
+            frame, = layer["frames"]
+            for field in (frame, frame["detail"]):
+                png = self.store.items[root + field["path"]]
+                self.assertEqual((int.from_bytes(png[16:20]), int.from_bytes(png[20:24])), dims)
+
     def test_roundtrip_and_duplicate(self):
         self.assertIn("CLM verified", self.send())
         doc = json.loads(self.store.items[c.INDEX])

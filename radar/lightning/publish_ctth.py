@@ -75,9 +75,11 @@ def cloud_mask(data, ref):
     # Only the single-IDAT, filter-zero representation produced by inspect_clm.png.
     require(data[37:41] == b"IDAT" and len(data) == int.from_bytes(data[33:37]) + 57, "mask layout")
     decoder = zlib.decompressobj()
-    raw = decoder.decompress(data[41:-16], 400*401+1)
-    require(decoder.eof and len(raw) == 400*401, "mask size")
-    rows = np.frombuffer(raw, np.uint8).reshape((400, 401))
+    h, w = clm.SIZE
+    require(int.from_bytes(data[16:20]) == w and int.from_bytes(data[20:24]) == h, "mask geometry")
+    raw = decoder.decompress(data[41:-16], h*(w+1)+1)
+    require(decoder.eof and len(raw) == h*(w+1), "mask size")
+    rows = np.frombuffer(raw, np.uint8).reshape((h, w+1))
     require(not rows[:, 0].any() and rows.max() <= 2, "mask classes")
     return rows[:, 1:]
 
@@ -98,7 +100,8 @@ def manifest(frames, end, updated, now):
 
 def publish(store, get=None, clock=time.time, fetch=download):
     start = time.monotonic()
-    key = PREFIX + "manifest.json"
+    prefix = PREFIX if clm.SIZE == (400, 400) else "dev/weather/regional/cloud-tops/"
+    key = prefix + "manifest.json"
     old, tag = store.get(key)
     previous = json.loads(old) if old else None
     history = previous["layers"][0]["frames"] if old else []
@@ -133,9 +136,9 @@ def publish(store, get=None, clock=time.time, fetch=download):
     image = clm.png(codes)
     digest = sha256(image).hexdigest()
     path = f"frames/{digest}.png"
-    if store.get(PREFIX+path)[0] is None:
-        store.put(PREFIX+path, image, content_type="image/png")
-    require(store.get(PREFIX+path)[0] == image, "cloud top readback")
+    if store.get(prefix+path)[0] is None:
+        store.put(prefix+path, image, content_type="image/png")
+    require(store.get(prefix+path)[0] == image, "cloud top readback")
     known = {(m["windowEnd"], m["sha256"]) for m in masks}
     frames = [f for f in history if (f["windowEnd"], f["maskSha256"]) in known
               and end-mask.WINDOW < stamp(f["windowEnd"]) < end]
@@ -153,7 +156,7 @@ if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
     try:
         require(enabled(), "disabled")
-        publish(Weather())
+        mask.dual(Weather(), publish, lambda: clm.catalog(CATALOG))
     except Exception as exc:
         line = exc.__traceback__
         while line.tb_next:

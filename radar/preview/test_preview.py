@@ -26,6 +26,23 @@ def flash(age=1):
 
 
 class Tests(unittest.TestCase):
+    def test_same_run_input_two_grids(self):
+        import regional
+        grids = []
+
+        def write():
+            grids.append((publication.ROOT, icon.GRID))
+            self.assertEqual(icon.get("test"), b"verified input")
+
+        with patch.object(icon, "get", return_value=b"verified input") as read:
+            regional.dual(write, icon)
+            read.assert_called_once()
+        self.assertEqual(grids[0], ("dev/weather/", icon.GRID))
+        root, grid = grids[1]
+        self.assertEqual(root, "dev/weather/regional/")
+        self.assertEqual((grid["width"], grid["height"]), (464, 480))
+        self.assertAlmostEqual(grid["x0"] + 64 * grid["dx"], icon.GRID["x0"])
+
     def test_motion_and_tolerance(self):
         c, = storm.cells(scans(), [flash()], T, T+timedelta(seconds=2))
         self.assertEqual(c["motion"], dict(bearingDeg=90, speedKmh=24, spanSeconds=600))

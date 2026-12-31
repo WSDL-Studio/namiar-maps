@@ -50,6 +50,17 @@ class Inventory:
 
 
 class Retention(unittest.TestCase):
+    def test_grid_isolation(self):
+        from types import SimpleNamespace
+        store = SimpleNamespace(regional=True)
+        for source in ("mask", "tops", "icon", "sky"):
+            root = r.location(store, source)
+            self.assertTrue(root.startswith("dev/weather/regional/"))
+            self.assertFalse(root.startswith(r.ROOTS[source]))
+        for source in ("li", "imgw", "opera", "cells"):
+            with self.assertRaises(ValueError):
+                r.location(store, source)
+
     def setUp(self):
         self.store = Inventory()
         for i in range(1, 5):
