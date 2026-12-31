@@ -20,6 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 14
     steps:
+      - name: Record job start
+        run: echo "ICON_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -40,3 +42,20 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
         run: python radar/preview/icon.py
+      - name: Extend the verified DEV timeline without blocking the base forecast
+        if: success() && vars.ICON_HISTORY_R2_DEV != 'false'
+        continue-on-error: true
+        env:
+          ICON_EU_R2_DEV: "true"
+          ICON_HISTORY_R2_DEV: "true"
+          ICON_EXTENDED_R2_DEV: ${{ vars.ICON_EXTENDED_R2_DEV != 'false' && 'true' || 'false' }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          remaining=$((780 - $(date +%s) + ICON_STARTED))
+          if (( remaining < 40 )); then
+            echo "::warning::Timeline skipped to preserve the job timeout"
+            exit 0
+          fi
+          timeout -k 2s "${remaining}s" python radar/preview/timeline.py

@@ -117,26 +117,35 @@ def codes(prev, cur, u, v, gust):
         yield k, np.nan_to_num(code+1, nan=0).astype(np.uint8)
 
 
-def build(run, read):
+def build(run, read, start=0, stop=24):
+    """Produce adjacent intervals from a single cycle. Keep the v2 range unchanged."""
+    require((start, stop) in ((0, 24), (24, 48), (48, 72)), "invalid range")
     doc = header("icon-eu", [{"name": "Deutscher Wetterdienst", "url": URL}])
     layers = {k: dict(id=k, unit=u, grid=dict(GRID, encoding=e), frames=[]) for k, (u, e) in FIELDS.items()}
     files = {}
     doc.update(runTime=iso(run), model="ICON-EU", maxRunAgeSeconds=23400, layers=list(layers.values()))
     idx = target(*(decode(read(k, 0), k, 0, run) for k in ("CLAT", "CLON")))
+    step = 3 if start == 48 else 1
+
+    def sample(pair):
+        var, lead = pair
+        data = decode(read(var, lead), var, lead, run)[idx]
+        require(np.isfinite(data).all(), "invalid model values")
+        return data
+
     with ThreadPoolExecutor(3) as pool:
-        def sample(var):
-            data = decode(read(var, h), var, h, run)[idx]
-            require(np.isfinite(data).all(), "invalid model values")
-            return data
-        for h in range(25):
-            fields = list(pool.map(sample, ACC + (WIND if h else [])))
-            if h:
-                for k, pixels in codes(prev, fields[:5], *fields[5:]):
-                    buf = io.BytesIO()
-                    Image.fromarray(pixels).save(buf, format="PNG")
-                    start = None if k in ("speed", "from") else iso(run + (h-1)*HOUR)
-                    layers[k]["frames"].append(frame(buf.getvalue(), "png", files, runTime=iso(run),
-                                                    validTime=iso(run + h*HOUR), intervalStart=start))
+        prev = list(pool.map(sample, [(k, start) for k in ACC]))
+        for h in range(start + step, stop + 1, step):
+            inputs = [(k, h) for k in ACC + WIND[:2]]
+            inputs.extend(("VMAX_10M", i) for i in range(h-step+1, h+1))
+            fields = list(pool.map(sample, inputs))
+            gust = np.maximum.reduce(fields[7:])
+            for k, pixels in codes(prev, fields[:5], fields[5], fields[6], gust):
+                buf = io.BytesIO()
+                Image.fromarray(pixels).save(buf, format="PNG")
+                left = None if k in ("speed", "from") else iso(run + (h-step)*HOUR)
+                layers[k]["frames"].append(frame(buf.getvalue(), "png", files, runTime=iso(run),
+                                                validTime=iso(run + h*HOUR), intervalStart=left))
             prev = fields[:5]
     return doc, files
 
