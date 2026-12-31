@@ -1,7 +1,12 @@
+import sys
+import types
 import unittest
 
 import golden  # add tools to the import path
-import trails
+
+# The rule under test is plain Python; the test job has no pyosmium, which trails.py only needs to read map data.
+sys.modules.setdefault('osmium', types.ModuleType('osmium'))
+import trails  # noqa: E402
 
 
 class KeptPointsTest(unittest.TestCase):
