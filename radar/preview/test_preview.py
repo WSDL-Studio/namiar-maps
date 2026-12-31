@@ -101,7 +101,7 @@ class Tests(unittest.TestCase):
                     else:
                         icon.main()
                         store.put.assert_called_once_with(
-                            "target.json", publication.encode({"runTime": icon.iso(run)}), "target-etag")
+                            "target.json", publication.encode({"runTime": icon.iso(run), "startedAt": icon.iso(T)}), "target-etag")
                         self.assertEqual(build.call_args.args[0], run)
                         publish.assert_called_once_with(store, {}, {}, None, icon.check)
 

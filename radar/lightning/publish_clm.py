@@ -76,7 +76,8 @@ def publish(store, get=clm.catalog, fetch=download, clock=time.time):
     require(end % 600 == 0, "unexpected cadence")
     if (end, updated) <= prior:
         return "CLM unchanged " + iso(prior[0])
-    image, report = clm.convert(candidate, fetch, times, clock)
+    detail = []
+    image, report = clm.convert(candidate, fetch, times, clock, detail=detail)
     require(0 < len(image) <= MAX_PNG and sum(report["unknownClearCloud"]) == 160000, "bad PNG")
     digest = sha256(image).hexdigest()
     path = f"frames/{digest}.png"
@@ -88,6 +89,19 @@ def publish(store, get=clm.catalog, fetch=download, clock=time.time):
     history.append(dict(path=path, size=len(image), sha256=digest, platform=clm.ID.fullmatch(candidate[2])[1],
                         windowStart=iso(end - 600),
                         windowEnd=iso(end), observedAt=iso(end)))
+    # Optional sibling image, atomically paired by the parent frame. Keep the legacy mask intact.
+    if detail and time.monotonic() - started < 35:
+        try:
+            raw = detail[0]
+            key = sha256(raw).hexdigest()
+            relative = f"frames/{key}.png"
+            if store.get(PREFIX + relative)[0] is None:
+                store.put(PREFIX + relative, raw, content_type="image/png")
+            require(store.get(PREFIX + relative)[0] == raw, "detail verification failed")
+            history[-1]["detail"] = dict(path=relative, sha256=key, size=len(raw))
+            report["detailBytes"] = len(raw)
+        except Exception:
+            print("::warning::CLM detail unavailable, retaining standard mask")
     body = manifest(history, end, updated, clock())
     previous_index(body)
     require(time.monotonic() - started < 50, "insufficient time for manifest")

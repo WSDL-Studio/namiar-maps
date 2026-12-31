@@ -12,7 +12,7 @@ import icon
 import timeline
 from publication import Store, current, digest, encode, frame, iso, now, require, timestamp
 
-FIELDS = {"cloudCover": "CLCT", "weatherCode": "WW"}
+FIELDS = {"cloudCover": "CLCT", "weatherCode": "WW", "cloudDepth": "CLDEPTH"}
 
 
 def terms(doc, at):
@@ -39,7 +39,9 @@ def terms(doc, at):
 
 def raster(name, values):
     require(values.shape == (400, 400) and np.isfinite(values).all(), "bad grid")
-    require(values.min() >= 0 and values.max() <= (100 if name == "cloudCover" else 99), "bad range")
+    if name == "cloudDepth":
+        values = values * 100
+    require(values.min() >= 0 and values.max() <= (99 if name == "weatherCode" else 100), "bad range")
     if name == "weatherCode":
         require(np.equal(values, np.rint(values)).all(), "noninteger weather code")
     out = io.BytesIO()
@@ -58,21 +60,27 @@ def build(doc, at, read, prior=None):
         return icon.decode(read(run, field, lead), field, lead, run)
 
     def convert(item):
-        run, lead, name = item
-        return raster(name, data(run, FIELDS[name], lead)[idx])
+        run, lead, name, row = item
+        try:
+            return raster(name, data(run, FIELDS[name], lead)[idx])
+        except Exception:
+            if name != "cloudDepth":
+                raise
+            return None
 
-    with ThreadPoolExecutor(4) as pool:
-        for run, lead in wanted:
-            key = iso(run), iso(run + lead*icon.HOUR)
-            if key in prior_rows:
-                rows.append(prior_rows[key])
-                continue
-            if idx is None:
-                idx = icon.target(*(data(run, k, 0) for k in ("CLAT", "CLON")))
-            row = dict(runTime=key[0], validTime=key[1])
-            for name, raw in zip(FIELDS, pool.map(convert, [(run, lead, k) for k in FIELDS])):
-                row[name] = frame(raw, "png", files)
-            rows.append(row)
+    tasks = []
+    for run, lead in wanted:
+        key = iso(run), iso(run + lead*icon.HOUR)
+        row = dict(prior_rows.get(key, dict(runTime=key[0], validTime=key[1])))
+        tasks.extend((run, lead, k, row) for k in FIELDS if k not in row)
+        rows.append(row)
+    if tasks:
+        idx = icon.target(*(data(tasks[0][0], k, 0) for k in ("CLAT", "CLON")))
+        # Bound concurrency across terms, not per field. Never block core sky data on bad depth.
+        with ThreadPoolExecutor(4) as pool:
+            for (_, _, name, row), raw in zip(tasks, pool.map(convert, tasks)):
+                if raw is not None:
+                    row[name] = frame(raw, "png", files)
     return rows, files
 
 
@@ -88,12 +96,12 @@ def main():
     if previous:
         require(previous["schemaVersion"] == 1 and previous["model"] == "ICON-EU" and
                 timestamp(previous["runTime"]) <= timestamp(doc["runTime"]), "invalid previous model")
-        if previous["timelineRevision"] == doc["revision"]:
+        if previous["timelineRevision"] == doc["revision"] and "timeline" in previous:
             print("Sky already verified")
             return
 
     rows, files = build(doc, now(), lambda r, k, h: icon.get(icon.url(r, k) + f"PT{h:03d}H00M.grib2"), previous)
-    refs = {r[k]["path"]: r[k] for r in rows for k in FIELDS}
+    refs = {r[k]["path"]: r[k] for r in rows for k in FIELDS if k in r}
     with ThreadPoolExecutor(5) as pool:
         list(pool.map(lambda f: sky.verify(f, files), refs.values()))
     at = now()
@@ -103,11 +111,18 @@ def main():
     terms(doc, at)
     index = dict(schemaVersion=1, model="ICON-EU", previewOnly=True, synthetic=False, label="TEST",
                  runTime=doc["runTime"], timelineRevision=doc["revision"], generatedAt=iso(at), terms=rows)
+    # The single conditional write switches the v4 timeline and its aligned sky together.
+    # No raster copies or extended TTL. Keep the public v3 timeline independent.
+    index["timeline"] = doc
+    if len(encode(index)) > 262000:
+        del index["timeline"]
+        print("::warning::Oversize paired timeline, using direct revision matching")
     index["revision"] = digest(encode(index))
     body = encode(index)
-    require(len(body) <= 65536, "oversize sky index")
+    require(len(body) <= 262144, "oversize sky index")
     sky.put("manifest.json", body, tag)
     require(current(sky)[0] == index, "sky verification failed")
+    print("Depth terms", sum("cloudDepth" in r for r in rows), "index bytes", len(body))
     print("Verified forecast sky", len(rows), "terms", len(files), "new rasters", sum(map(len, files.values())),
           "bytes in", round(time.monotonic()-started, 1), "seconds")
 

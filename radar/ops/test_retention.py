@@ -99,10 +99,11 @@ class Retention(unittest.TestCase):
 
     def test_icon_union_and_incomplete_timeline(self):
         store = Inventory("icon")
-        store.docs = {"manifest.json": icon(0), "timeline.json": icon(24, True)}
+        store.docs = {"manifest.json": icon(0), "timeline.json": icon(24, True),
+                      "sky/manifest.json": dict(timelineRevision="a"*64, timeline=icon(25, True))}
         for i in range(50):
             store.add(frame(i)["path"])
-        r.sweep(store, "icon", NOW, {frame(48)["path"]}, True)
+        r.sweep(store, "icon", NOW, {frame(1)["path"]}, True)
         self.assertEqual(store.batches, [[store.root+frame(49)["path"]]])
         store.docs["timeline.json"]["runs"][0]["layers"].pop()
         with self.assertRaises(ValueError):
@@ -205,11 +206,19 @@ class Retention(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.delete(["one"])
 
+    def test_detail_and_legacy_mask_protected(self):
+        doc = dict(schemaVersion=2, previewOnly=True, layers=[dict(id="fci-clm",
+                   frames=[frame(1), dict(frame(2), detail=frame(3))])])
+        self.assertEqual(r.protect("mask", doc), {frame(i)["path"] for i in [1, 2, 3]})
+
     def test_sky_index_protects_both_products(self):
         doc = dict(schemaVersion=1, model="ICON-EU", synthetic=False, previewOnly=True,
                    timelineRevision="a"*64, revision="b"*64,
                    terms=[dict(validTime=NOW.isoformat(), cloudCover=frame(1), weatherCode=frame(2))])
         self.assertEqual(r.protect("sky", doc), {frame(1)["path"], frame(2)["path"]})
+        doc["terms"][0]["cloudDepth"] = frame(3)
+        doc["timeline"] = icon(24, True)
+        self.assertEqual(r.protect("sky", doc), {frame(i)["path"] for i in [1, 2, 3]})
         doc["terms"][0]["weatherCode"]["path"] = "../frames/"+"c"*64+".png"
         with self.assertRaises(ValueError):
             r.protect("sky", doc)

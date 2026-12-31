@@ -39,6 +39,8 @@ class Clouds(unittest.TestCase):
         self.assertEqual(doc["translations"]["en"]["attribution"], doc["attribution"])
         self.assertEqual(frame["sha256"], sha256(self.store.items[c.PREFIX + frame["path"]]).hexdigest())
         self.assertEqual(frame["observedAt"], c.iso(self.end))
+        detail = frame["detail"]
+        self.assertEqual(detail["sha256"], sha256(self.store.items[c.PREFIX + detail["path"]]).hexdigest())
         before = self.store.items.copy()
         self.assertIn("unchanged", c.publish(self.store, lambda: [cloud_item(self.raw)],
                                             Mock(side_effect=AssertionError), lambda: self.end + 900))

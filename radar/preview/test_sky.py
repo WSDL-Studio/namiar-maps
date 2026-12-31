@@ -47,6 +47,25 @@ class Sky(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sky.raster(k, array)
 
+    def test_depth_range_and_missing_field(self):
+        a = np.zeros((400, 400))
+        a[0, :3] = [0, .35, 1]
+        with Image.open(BytesIO(sky.raster("cloudDepth", a))) as tile:
+            self.assertEqual(list(np.asarray(tile)[0, :3]), [1, 36, 101])
+        with self.assertRaises(ValueError):
+            sky.raster("cloudDepth", a*1.1)
+
+        def read(run, name, lead):
+            if name == "CLDEPTH":
+                raise ValueError("unavailable")
+            return a*0
+
+        with patch.object(sky.icon, "decode", side_effect=lambda raw, *_: raw), patch.object(
+                sky.icon, "target", return_value=np.s_[:]):
+            rows, _ = sky.build(sample(T), T+3*H, read)
+        self.assertEqual(len(rows), 53)
+        self.assertTrue(all("cloudCover" in r and "weatherCode" in r and "cloudDepth" not in r for r in rows))
+
     def test_only_identical_cycles_can_reuse_a_frame(self):
         doc = sample(T)
         doc["runs"] = [doc["runs"][1]]
