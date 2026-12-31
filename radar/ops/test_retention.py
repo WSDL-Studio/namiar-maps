@@ -205,6 +205,15 @@ class Retention(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.delete(["one"])
 
+    def test_sky_index_protects_both_products(self):
+        doc = dict(schemaVersion=1, model="ICON-EU", synthetic=False, previewOnly=True,
+                   timelineRevision="a"*64, revision="b"*64,
+                   terms=[dict(validTime=NOW.isoformat(), cloudCover=frame(1), weatherCode=frame(2))])
+        self.assertEqual(r.protect("sky", doc), {frame(1)["path"], frame(2)["path"]})
+        doc["terms"][0]["weatherCode"]["path"] = "../frames/"+"c"*64+".png"
+        with self.assertRaises(ValueError):
+            r.protect("sky", doc)
+
     def test_schedule(self):
         self.assertTrue(r.due("lightning-dev", NOW.replace(hour=21, minute=39)))
         self.assertFalse(r.due("opera-dev", NOW.replace(hour=1, minute=39)))

@@ -17,12 +17,13 @@ ROOTS = {
     "mask": "dev/weather/clouds/fci/",
     "tops": "dev/weather/cloud-tops/",
     "icon": "dev/weather/icon-eu/",
+    "sky": "dev/weather/icon-eu/sky/",
 }
 WRITERS = {
     "weather-radar": ("imgw",),
     "opera-dev": ("opera", "cells"),
     "lightning-dev": ("li", "mask", "tops"),
-    "icon-eu-dev": ("icon",),
+    "icon-eu-dev": ("icon", "sky"),
 }
 LAYERS = {"opera": ("opera-dbzh", 36), "cells": ("storm-cells", 12),
           "mask": ("fci-clm", 18), "tops": ("fci-ctth", 18)}
@@ -71,6 +72,13 @@ def protect(source, doc, timeline=False):
         if source == "li":
             check(doc["schemaVersion"] == 1 and doc["source"] == "EO:EUM:DAT:0691")
             collect(doc["frames"], 6)
+        elif source == "sky":
+            check(doc["schemaVersion"] == 1 and doc["model"] == "ICON-EU" and doc["synthetic"] is False)
+            check(HEX.fullmatch(doc["timelineRevision"]) and HEX.fullmatch(doc["revision"]))
+            rows = doc["terms"]
+            check(1 <= len(rows) <= 56 and len({r["validTime"] for r in rows}) == len(rows))
+            for field in ("cloudCover", "weatherCode"):
+                collect([r[field] for r in rows], 56)
         elif source == "icon":
             check(doc["schemaVersion"] == (3 if timeline else 2) and doc["model"] == "ICON-EU")
             groups = doc["runs"] if timeline else [doc]
@@ -122,6 +130,8 @@ def pointers(store, source, verify_at=None):
                     check(HEX.fullmatch(revision))
                 else:
                     check(doc["baseRevision"] == revision)
+                stamp, limit = doc["runTime"], 23400
+            elif source == "sky":
                 stamp, limit = doc["runTime"], 23400
             elif source == "li":
                 stamp, limit = doc["windowEnd"], 900
@@ -284,7 +294,7 @@ def run(phase, now):
                 with file.open("x") as out:
                     json.dump(dict(job=identity, frames=sorted(refs), time=now.isoformat()), out)
                 continue
-            if not file.exists() or (source in ("cells", "icon", "mask", "tops") and
+            if not file.exists() or (source in ("cells", "icon", "sky", "mask", "tops") and
                                      os.getenv("RESULT_"+source.upper()) != "success"):
                 continue
             snapshot = json.loads(file.read_bytes())
