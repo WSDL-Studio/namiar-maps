@@ -38,7 +38,7 @@ def terms(doc, at):
 
 
 def raster(name, values):
-    require(values.shape == (400, 400) and np.isfinite(values).all(), "bad grid")
+    require(values.shape == (icon.GRID["height"], icon.GRID["width"]) and np.isfinite(values).all(), "bad grid")
     if name == "cloudDepth":
         values = values * 100
     require(values.min() >= 0 and values.max() <= (99 if name == "weatherCode" else 100), "bad range")
@@ -128,4 +128,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import regional
+    regional.dual(main, icon)

@@ -78,7 +78,7 @@ def publish(store, get=clm.catalog, fetch=download, clock=time.time):
         return "CLM unchanged " + iso(prior[0])
     detail = []
     image, report = clm.convert(candidate, fetch, times, clock, detail=detail)
-    require(0 < len(image) <= MAX_PNG and sum(report["unknownClearCloud"]) == 160000, "bad PNG")
+    require(0 < len(image) <= MAX_PNG and sum(report["unknownClearCloud"]) == GRID["width"] * GRID["height"], "bad PNG")
     digest = sha256(image).hexdigest()
     path = f"frames/{digest}.png"
     name = PREFIX + path
@@ -112,6 +112,29 @@ def publish(store, get=clm.catalog, fetch=download, clock=time.time):
     return "CLM verified " + json.dumps(report, sort_keys=True)
 
 
+def dual(store, publisher, catalog):
+    """Reuse the exact catalog and ZIP on both grids. Do not mix the histories."""
+    from functools import lru_cache
+
+    global GRID, INDEX, PREFIX
+    original = GRID, INDEX, PREFIX, clm.SIZE
+    fetch = lru_cache(maxsize=1)(download)
+    get = lru_cache(maxsize=1)(catalog)
+    try:
+        for regional in (False, True):
+            if regional:
+                GRID = dict(GRID, width=464, height=480, x0=-609521.356)
+                clm.SIZE = (GRID["height"], GRID["width"])
+                PREFIX = "dev/weather/regional/clouds/fci/"
+                INDEX = PREFIX + "manifest.json"
+            result = publisher(store, get=get, fetch=fetch)
+            if result:
+                print(result)
+    finally:
+        GRID, INDEX, PREFIX, clm.SIZE = original
+        fetch.cache_clear()
+
+
 def enabled(env):
     return (env.get("GITHUB_REPOSITORY") == "WSDL-Studio/namiar-maps"
             and env.get("GITHUB_REF") == "refs/heads/main" and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -123,7 +146,7 @@ if __name__ == "__main__":
     try:
         require(enabled(os.environ), "disabled")
         require(os.getenv("EUMDAC_USER") and os.getenv("EUMDAC_PW"), "missing credentials")
-        print(publish(Weather()))
+        dual(Weather(), publish, clm.catalog)
     except Exception as exc:
         # Keep upstream responses, URLs and credentials out of public logs.
         raise SystemExit("Cloud publication failed: " + type(exc).__name__) from None

@@ -94,7 +94,7 @@ def target(lat, lon):
     tree = cKDTree(xyz(lat, lon))
     p = Transformer.from_crs("+proj=aeqd +lat_0=52.3469 +lon_0=19.0926 +R=6370997 +units=m",
                              "EPSG:4326", always_xy=True)
-    y, x = np.indices((400, 400))
+    y, x = np.indices((GRID["height"], GRID["width"]))
     lo, la = p.transform(GRID["x0"]+(x+.5)*GRID["dx"], GRID["y0"]-(y+.5)*GRID["dy"])
     d, idx = tree.query(xyz(la, lo))
     require(d.max() < 7500, "incomplete EU coverage")
@@ -184,4 +184,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    import regional
+    regional.dual(main, sys.modules[__name__])

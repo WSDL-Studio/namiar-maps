@@ -107,6 +107,9 @@ def indexes(lon, lat, axes, projection):
     return nearest(np.arctan2(z, np.hypot(x, y)), axes[1]), nearest(-np.arctan2(y, x), axes[0])
 
 
+SIZE = (400, 400)
+
+
 def grid(f):
     pr = field(f, "mtg_geos_projection", ()).attrs
     require(pr["grid_mapping_name"] == b"geostationary" and pr["sweep_angle_axis"] == b"y"
@@ -124,8 +127,8 @@ def grid(f):
         axes.append(axis)
 
     # Inverse spherical AEQD at the centres of the half-resolution IMGW cells.
-    x, y = np.meshgrid(-461757.9 + (np.arange(400) + 0.5) * 2308.804,
-                       463927.4 - (np.arange(400) + 0.5) * 2319.6104)
+    x, y = np.meshgrid(-461757.9 + (np.arange(SIZE[1]) - (SIZE[1] - 400) + 0.5) * 2308.804,
+                       463927.4 - (np.arange(SIZE[0]) + 0.5) * 2319.6104)
     rho = np.hypot(x, y)
     c = rho / 6370997
     p = np.deg2rad(52.3469)
@@ -163,7 +166,7 @@ def png(codes):
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
-    header = struct.pack(">IIBBBBB", 400, 400, 8, 0, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", codes.shape[1], codes.shape[0], 8, 0, 0, 0, 0)
     rows = np.pad(codes, ((0, 0), (1, 0))).tobytes()
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
             + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
