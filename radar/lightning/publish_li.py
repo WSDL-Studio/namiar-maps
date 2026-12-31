@@ -81,7 +81,7 @@ def discover(clock=time.time, get=catalog, sleep=time.sleep):
     raise RuntimeError("no complete current cycle")
 
 
-def download(product_id, *, collection=COLLECTION):
+def download(product_id, *, collection=COLLECTION, limit=32 * 1024**2):
     from eumdac import DataStore
     from eumdac.auth import Creds
     from eumdac.token import OAuth2Token
@@ -90,8 +90,8 @@ def download(product_id, *, collection=COLLECTION):
         token.set_credentials(Creds(os.environ["EUMDAC_USER"], os.environ["EUMDAC_PW"]))
     product = DataStore(token).get_product(collection, product_id)
     with product.open() as stream:
-        raw = stream.read(32 * 1024**2 + 1)
-    require(0 < len(raw) <= 32 * 1024**2, "ZIP size")
+        raw = stream.read(limit + 1)
+    require(0 < len(raw) <= limit, "ZIP size")
     return raw
 
 

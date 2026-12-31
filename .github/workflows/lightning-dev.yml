@@ -65,6 +65,7 @@ jobs:
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
         run: python publish_li.py
       - name: Publish optional FCI cloud mask after verified lightning
+        id: mask
         if: success() && inputs.inspect_product == '' && vars.FCI_CLM_DEV == 'true'
         continue-on-error: true
         env:
@@ -85,3 +86,24 @@ jobs:
             echo "::warning::Cloud publication failed or timed out after lightning finished"
             exit 1
           }
+
+      - name: Measure one FCI cloud top scan after the existing products
+        if: steps.mask.outcome == 'success' && vars.FCI_CTTH_R2_DEV != 'false'
+        continue-on-error: true
+        env:
+          FCI_CTTH_R2_DEV: "true"
+          FCI_CLM_DEV: ${{ vars.FCI_CLM_DEV }}
+          LI_DEV: ${{ vars.LI_DEV }}
+          EUMDAC_HOME: ${{ runner.temp }}/eumdac-ctth
+          EUMDAC_USER: ${{ secrets.EUMDAC_USER }}
+          EUMDAC_PW: ${{ secrets.EUMDAC_PW }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+        working-directory: radar/lightning
+        run: |
+          if (( $(date +%s) - DEV_JOB_START > 250 )); then
+            echo "::warning::Skipping cloud tops to preserve the lightning job budget"
+            exit 0
+          fi
+          timeout -k 2s 120s python publish_ctth.py

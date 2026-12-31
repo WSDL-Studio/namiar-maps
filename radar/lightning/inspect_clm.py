@@ -29,18 +29,18 @@ CLOUD = ("Not processed", "Cloud free", "Cloud contaminated", "Cloud filled",
 QUALITY = ("Not processed", "Good quality", "Poor quality", "Poor quality")
 
 
-def catalog():
-    request = Request(CATALOG, headers={"User-Agent": "Namiar-CLM/1.0", "Cache-Control": "no-cache"})
+def catalog(url=CATALOG):
+    request = Request(url, headers={"User-Agent": "Namiar-CLM/1.0", "Cache-Control": "no-cache"})
     with urlopen(request, timeout=12) as response:
         return json.loads(response.read(256 * 1024))["features"]
 
 
-def latest(items, now):
+def latest(items, now, pattern=ID, collection=COLLECTION):
     candidates = []
     for item in items:
         props = item["properties"]
-        match = ID.fullmatch(item["id"])
-        require(match and props["parentIdentifier"] == COLLECTION, "unexpected collection")
+        match = pattern.fullmatch(item["id"])
+        require(match and props["parentIdentifier"] == collection, "unexpected collection")
         start, end = [datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
                       for s in props["date"].split("/")]
         require((start.strftime("%Y%m%d%H%M%S"), end.strftime("%Y%m%d%H%M%S")) == match.groups()[1:]
@@ -55,10 +55,10 @@ def latest(items, now):
     return max(candidates)
 
 
-def unpack(raw, product, digest):
-    require(0 < len(raw) <= MAX_BYTES and md5(raw, usedforsecurity=False).hexdigest() == digest,
+def unpack(raw, product, digest, pattern=ID, product_type="CLM", limit=MAX_BYTES):
+    require(0 < len(raw) <= limit and md5(raw, usedforsecurity=False).hexdigest() == digest,
             "invalid archive size or checksum")
-    platform, start, end = ID.fullmatch(product).groups()
+    platform, start, end = pattern.fullmatch(product).groups()
     with ZipFile(BytesIO(raw)) as archive:
         names = archive.namelist()
         require(len(names) <= 32 and len(names) == len(set(names)), "unexpected archive layout")
@@ -79,9 +79,9 @@ def unpack(raw, product, digest):
         require(len(entries) == 1, "expected one NetCDF")
         entry = entries[0]
         name = entry.findtext("{*}path")
-        require(name == entry.get("ID") and name.endswith(".nc") and f"{platform}+FCI-2-CLM--FD" in name
+        require(name == entry.get("ID") and name.endswith(".nc") and f"{platform}+FCI-2-{product_type}--FD" in name
                 and f"_OPE_{start}_{end}_" in name, "wrong member")
-        require(0 < archive.getinfo(name).file_size == int(entry.findtext("{*}size")) <= MAX_BYTES,
+        require(0 < archive.getinfo(name).file_size == int(entry.findtext("{*}size")) <= limit,
                 "unexpected NetCDF size")
         data = archive.read(name)
         checksum = entry.find("{*}checksum")
