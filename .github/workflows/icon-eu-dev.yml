@@ -59,3 +59,14 @@ jobs:
             exit 0
           fi
           timeout -k 2s "${remaining}s" python radar/preview/timeline.py
+      - name: Audit immutable DEV weather frames after a workflow update
+        if: github.event_name == 'push' && !cancelled()
+        continue-on-error: true
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          if (( $(date +%s) - ICON_STARTED < 716 )); then
+            timeout -k 2s 90s python radar/ops/retention.py audit-all
+          fi

@@ -1,4 +1,4 @@
-"""Retention for the two serialized DEV weather writers. Python 3.12 and AWS CLI v2."""
+"""Bounded retention for immutable DEV weather frames. Never list or mutate a maps bucket."""
 import datetime as dt
 import json
 import os
@@ -8,76 +8,174 @@ import subprocess
 import sys
 import tempfile
 
-BUCKET = 'namiar-weather-public'
-ROOTS = {'imgw': ('dev/weather/pl/radar/', 'current.json'),
-         'opera': ('dev/weather/opera/', 'manifest.json')}
-PNG = re.compile(r'frames/[a-f0-9]{64}\.png')
-REV = re.compile(r'revisions/[a-f0-9]{64}\.json')
-GRACE = 72 * 3600
+BUCKET = "namiar-weather-public"
+ROOTS = {
+    "imgw": "dev/weather/pl/radar/",
+    "opera": "dev/weather/opera/",
+    "cells": "dev/weather/storm-cells/",
+    "li": "dev/weather/lightning/li/",
+    "mask": "dev/weather/clouds/fci/",
+    "tops": "dev/weather/cloud-tops/",
+    "icon": "dev/weather/icon-eu/",
+}
+WRITERS = {
+    "weather-radar": ("imgw",),
+    "opera-dev": ("opera", "cells"),
+    "lightning-dev": ("li", "mask", "tops"),
+    "icon-eu-dev": ("icon",),
+}
+LAYERS = {"opera": ("opera-dbzh", 36), "cells": ("storm-cells", 12),
+          "mask": ("fci-clm", 18), "tops": ("fci-ctth", 18)}
+FIELDS = {"total", "rain", "snow", "speed", "gust", "from"}
+GRACE = dt.timedelta(hours=72)
 MAX_KEYS = 800
+HEX = re.compile("[0-9a-f]{64}")
 
 
 def check(ok):
     if not ok:
-        raise ValueError('unsafe retention inventory or pointer')
+        raise ValueError("unsafe retention inventory or pointer")
 
 
-def protect(source, doc):
+def valid(source, name):
+    suffix = ".json" if source in ("cells", "li") else ".png"
+    return name.startswith("frames/") and name.endswith(suffix) and bool(HEX.fullmatch(name[7:-len(suffix)]))
+
+
+def protect(source, doc, timeline=False):
     refs = set()
-    layers = doc['layers']
-    if source == 'imgw':
-        check(doc['schemaVersion'] == 1 and doc['region'] == 'pl' and
-              [layer['id'] for layer in layers] == ['radar', 'radar-sum'])
-        key = 'revisions/' + doc['revision'] + '.json'
-        check(REV.fullmatch(key) and len(layers[1]['frames']) == 1 and
-              len(layers[0]['frames']) == layers[1]['frameCount'])
-        refs.add(key)
-    else:
-        check(source == 'opera' and doc['schemaVersion'] == 2 and
-              len(layers) == 1 and layers[0]['id'] == 'opera-dbzh')
-    for layer in layers:
-        check(1 <= len(layer['frames']) <= 36)
-        for f in layer['frames']:
-            if source == 'opera':
-                path = f['path']
-                check(path == 'frames/' + f['sha256'] + '.png')
+
+    def collect(frames, limit, exact=None):
+        check(isinstance(frames, list) and 1 <= len(frames) <= limit)
+        if exact is not None:
+            check(len(frames) == exact)
+        for f in frames:
+            if source == "imgw":
+                check(f["url"].startswith("/v1/weather/pl/radar/"))
+                path = f["url"].removeprefix("/v1/weather/pl/radar/")
             else:
-                check(f['url'].startswith('/v1/weather/pl/radar/'))
-                path = f['url'].removeprefix('/v1/weather/pl/radar/')
-            check(PNG.fullmatch(path))
+                path = f["path"]
+                if source != "li":
+                    check(path[7:71] == f["sha256"])
+            check(valid(source, path))
             refs.add(path)
+
+    if source == "imgw":
+        check(doc["schemaVersion"] == 1 and doc["region"] == "pl" and HEX.fullmatch(doc["revision"]))
+        rate, total = doc["layers"]
+        check(rate["id"] == "radar" and total["id"] == "radar-sum")
+        collect(rate["frames"], 36, total["frameCount"])
+        collect(total["frames"], 1)
+    else:
+        check(doc["previewOnly"] is True)
+        if source == "li":
+            check(doc["schemaVersion"] == 1 and doc["source"] == "EO:EUM:DAT:0691")
+            collect(doc["frames"], 6)
+        elif source == "icon":
+            check(doc["schemaVersion"] == (3 if timeline else 2) and doc["model"] == "ICON-EU")
+            groups = doc["runs"] if timeline else [doc]
+            check(1 <= len(groups) <= 32)
+            for g in groups:
+                layers = g["layers"]
+                check(len(layers) == 6 and {x["id"] for x in layers} == FIELDS)
+                terms = [f["validTime"] for f in layers[0]["frames"]]
+                if timeline:
+                    check(g["segment"] in ("hourly", "extended"))
+                for layer in layers:
+                    collect(layer["frames"], 48, None if timeline else 24)
+                    check([f["validTime"] for f in layer["frames"]] == terms)
+                    check(all(f["runTime"] == g["runTime"] for f in layer["frames"]))
+        else:
+            layer, = doc["layers"]
+            expected, limit = LAYERS[source]
+            check(doc["schemaVersion"] == 2 and layer["id"] == expected)
+            collect(layer["frames"], limit)
+
+    # Refuse unknown additional frame-bearing structures instead of ignoring them.
+    def walk(v):
+        if isinstance(v, dict):
+            for value in v.values():
+                walk(value)
+        elif isinstance(v, list):
+            for value in v:
+                walk(value)
+        elif isinstance(v, str) and "frames/" in v:
+            check(v.removeprefix("/v1/weather/pl/radar/") in refs)
+    walk(doc)
     return refs
 
 
-def sweep(store, source, now, apply=False, previous=None):
-    prefix, index = ROOTS[source]
-    doc, etag = store.pointer(prefix+index)
-    live = protect(source, doc)
-    protected = live | (protect(source, previous) if previous else set())
+def pointers(store, source):
+    root = ROOTS[source]
+    names = ["current.json" if source == "imgw" else "manifest.json"]
+    if source == "icon":
+        names.append("timeline.json")
+    refs, tags = set(), []
+    for name in names:
+        doc, tag = store.pointer(root + name)
+        check(tag)
+        refs.update(protect(source, doc, name == "timeline.json"))
+        tags.append(tag)
+    return refs, tags
+
+
+def inventory(store, source, now, protected):
+    root = ROOTS[source]
+    prefix = root + "frames/"
     seen, old = set(), {}
-    total = 0
+    total = ignored = 0
     for row in store.list(prefix):
-        key = row['Key']
-        check(key.startswith(prefix) and key not in seen and len(seen) < 50000)
-        seen.add(key)
-        name = key[len(prefix):]
-        size = row['Size']
+        key = row["Key"]
+        name = key[len(root):]
+        check(key.startswith(prefix) and name not in seen and len(seen) < 50000)
+        seen.add(name)
+        size = row["Size"]
         check(type(size) is int and size >= 0)
         total += size
-        if name in protected or not (PNG.fullmatch(name) or source == 'imgw' and REV.fullmatch(name)):
+        if not valid(source, name):
+            ignored += 1
             continue
-        stamp = dt.datetime.fromisoformat(row['LastModified'])
-        if (now - stamp).total_seconds() >= GRACE:
-            old[key] = (stamp, size)
-    check(etag and prefix+index in seen and all(prefix+k in seen for k in live))
-    keys = sorted(old, key=old.get)[:MAX_KEYS]
-    report = dict(source=source, mode='apply' if apply else 'audit', objects=len(seen), bytes=total,
-                  eligible=len(old), eligibleBytes=sum(v[1] for v in old.values()), deleted=0)
-    if apply and keys:
-        check(previous and store.pointer(prefix+index)[1] == etag)
-        store.delete(keys)
-        report['deleted'] = len(keys)
+        if name in protected:
+            check(size > 0)
+            continue
+        stamp = dt.datetime.fromisoformat(row["LastModified"])
+        check(stamp.tzinfo and stamp <= now + dt.timedelta(minutes=1))
+        if now - stamp >= GRACE:
+            old[name] = (stamp, size, row["ETag"])
+    check(protected <= seen)
+    report = dict(source=source, mode="audit", objects=len(seen), bytes=total, ignored=ignored,
+                  protected=len(protected), eligible=len(old), eligibleBytes=sum(v[1] for v in old.values()),
+                  deleted=0, deletedBytes=0)
+    return old, report
+
+
+def sweep(store, source, now, previous=None, apply=False):
+    current, tags = pointers(store, source)
+    protected = current | (previous or set())
+    old, report = inventory(store, source, now, protected)
+    check(pointers(store, source) == (current, tags))
+    if apply:
+        check(previous and all(valid(source, x) for x in previous))
+        report["mode"] = "apply"
+        if old:
+            # Stay under the serialized writer lock. Re-list to reject refreshed objects.
+            again, _ = inventory(store, source, now, protected)
+            check(again == old)
+            keys = sorted(old, key=lambda k: (old[k][0], k))[:MAX_KEYS]
+            check(keys and not protected.intersection(keys) and all(valid(source, k) for k in keys))
+            check(pointers(store, source) == (current, tags))
+            store.delete([ROOTS[source] + k for k in keys])
+            report.update(deleted=len(keys), deletedBytes=sum(old[k][1] for k in keys))
+            check(pointers(store, source) == (current, tags))
     return report
+
+
+def emit(report):
+    line = "R2 retention " + json.dumps(report)
+    print(line, flush=True)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+            print(line + "\n", file=out)
 
 
 class Remote:
@@ -89,8 +187,8 @@ class Remote:
     def aws(self, action, *args):
         cmd = ['aws', '--no-cli-pager', '--output', 'json', '--region', 'auto',
                '--endpoint-url', self.endpoint, 's3api', action, '--bucket', BUCKET, *args]
-        proc = subprocess.run(cmd, capture_output=True, timeout=60, env={
-            **os.environ, 'AWS_REQUEST_CHECKSUM_CALCULATION': 'when_required'})
+        proc = subprocess.run(cmd, capture_output=True, timeout=12, env={
+            **os.environ, 'AWS_REQUEST_CHECKSUM_CALCULATION': 'when_required', 'AWS_MAX_ATTEMPTS': '2'})
         if proc.returncode:
             raise RuntimeError(action + ' failed')
         return json.loads(proc.stdout)
@@ -120,23 +218,37 @@ class Remote:
             check(not reply.get('Errors') and {d['Key'] for d in reply['Deleted']} == set(keys))
 
 
-if __name__ == '__main__':
-    source = sys.argv[1]
-    now = dt.datetime.now(dt.UTC)
-    # Calls are inside each producer's own Actions concurrency group, after its verified write.
-    config = json.loads(Path(__file__).with_name('retention.json').read_bytes())
-    policy = config[source]
-    check(policy in ('audit', 'apply'))
-    if now.hour == 2 and now.minute < 10:
-        previous = json.load(sys.stdin)
-        if os.getenv('GITHUB_REF') == 'refs/heads/main' and previous:
-            check(os.environ['GITHUB_REPOSITORY'] == 'WSDL-Studio/namiar-maps')
-            check(os.environ['GITHUB_WORKFLOW_REF'].split('@')[0] ==
-                  'WSDL-Studio/namiar-maps/.github/workflows/' +
-                  {'imgw': 'weather-radar.yml', 'opera': 'opera-dev.yml'}[source])
-            report = sweep(Remote(), source, now, policy == 'apply', previous)
-            line = 'R2 retention ' + json.dumps(report)
-            print(line)
-            if os.getenv('GITHUB_STEP_SUMMARY'):
-                with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-                    print(line, file=summary)
+def guarded_writer():
+    repo = "WSDL-Studio/namiar-maps"
+    check(os.environ["GITHUB_REPOSITORY"] == repo and os.environ["GITHUB_REF"] == "refs/heads/main")
+    for writer in WRITERS:
+        if os.environ["GITHUB_WORKFLOW_REF"] == f"{repo}/.github/workflows/{writer}.yml@refs/heads/main":
+            return writer
+    raise ValueError("unexpected workflow")
+
+
+def audit_all():
+    check(guarded_writer() == "icon-eu-dev" and os.environ["GITHUB_EVENT_NAME"] == "push")
+    from concurrent.futures import ThreadPoolExecutor
+
+    def audit(source):
+        try:
+            return sweep(Remote(), source, dt.datetime.now(dt.UTC))
+        except Exception as exc:
+            return dict(source=source, mode="audit", error=type(exc).__name__)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for report in pool.map(audit, ROOTS):
+            emit(report)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["audit-all"]:
+        audit_all()
+    else:
+        source, = sys.argv[1:]
+        check(source in ("imgw", "opera"))
+        now = dt.datetime.now(dt.UTC)
+        if now.hour == 2 and now.minute < 10 and source in WRITERS[guarded_writer()]:
+            # Keep both existing readers in audit mode until the inventories have been reviewed.
+            emit(sweep(Remote(), source, now, protect(source, json.load(sys.stdin))))
