@@ -48,7 +48,7 @@ class PublishTest(unittest.TestCase):
             raise p.c.NoCoverage("regional gap")
 
         with patch.object(p, "fetch", return_value=b"hdf5"), patch.object(p.c, "convert", convert), \
-                patch.object(p, "utcnow", return_value=now), patch.object(p, "retention"), \
+                patch.object(p, "utcnow", return_value=now), \
                 patch.dict(p.os.environ, GITHUB_STEP_SUMMARY=""):
             with self.assertRaisesRegex(RuntimeError, "no regional coverage"):
                 p.scheduled(self.store, scans, now, {})

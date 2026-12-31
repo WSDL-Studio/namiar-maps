@@ -54,6 +54,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node tools/publish-radar.mjs github
+      - name: Remember protected weather frames
+        if: success() && vars.RADAR_R2_DEV == 'true' && github.ref == 'refs/heads/main' && vars.WEATHER_RETENTION != 'off'
+        continue-on-error: true
+        env:
+          WEATHER_RETENTION: ${{ vars.WEATHER_RETENTION }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          timeout -k 2s 12s python radar/ops/retention.py before || echo "::warning::Optional weather retention before failed or timed out"
       - name: Mirror verified data to DEV weather R2
         if: vars.RADAR_R2_DEV == 'true' && github.ref == 'refs/heads/main'
         env:
@@ -61,3 +71,13 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
         run: node tools/publish-radar.mjs r2
+      - name: Verify and trim unreferenced DEV weather frames
+        if: success() && vars.RADAR_R2_DEV == 'true' && github.ref == 'refs/heads/main' && vars.WEATHER_RETENTION != 'off'
+        continue-on-error: true
+        env:
+          WEATHER_RETENTION: ${{ vars.WEATHER_RETENTION }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          timeout -k 2s 40s python radar/ops/retention.py after || echo "::warning::Optional weather retention after failed or timed out"

@@ -52,6 +52,17 @@ jobs:
           EUMDAC_USER: ${{ secrets.EUMDAC_USER }}
           EUMDAC_PW: ${{ secrets.EUMDAC_PW }}
         run: python publish_li.py --inspect
+      - name: Remember protected weather frames
+        if: success() && inputs.inspect_product == '' && vars.WEATHER_RETENTION != 'off'
+        continue-on-error: true
+        working-directory: .
+        env:
+          WEATHER_RETENTION: ${{ vars.WEATHER_RETENTION }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          timeout -k 2s 12s python radar/ops/retention.py before || echo "::warning::Optional weather retention before failed or timed out"
       - name: Publish regional preview and verify R2
         if: inputs.inspect_product == ''
         env:
@@ -88,6 +99,7 @@ jobs:
           }
 
       - name: Publish optional FCI cloud tops paired with the mask
+        id: tops
         if: steps.mask.outcome == 'success' && vars.FCI_CTTH_R2_DEV != 'false'
         continue-on-error: true
         env:
@@ -107,3 +119,17 @@ jobs:
             exit 0
           fi
           timeout -k 2s 120s python publish_ctth.py
+      - name: Verify and trim unreferenced DEV weather frames
+        if: success() && inputs.inspect_product == '' && vars.WEATHER_RETENTION != 'off'
+        continue-on-error: true
+        working-directory: .
+        env:
+          RESULT_MASK: ${{ steps.mask.outcome }}
+          RESULT_TOPS: ${{ steps.tops.outcome }}
+          WEATHER_RETENTION: ${{ vars.WEATHER_RETENTION }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          if (( $(date +%s) - DEV_JOB_START > 350 )); then exit 0; fi
+          timeout -k 2s 40s python radar/ops/retention.py after || echo "::warning::Optional weather retention after failed or timed out"

@@ -1,5 +1,7 @@
 import datetime as dt
 import unittest
+import os
+import tempfile
 from unittest.mock import Mock, patch
 
 import retention as r
@@ -9,7 +11,7 @@ NOW = dt.datetime(2026, 12, 31, tzinfo=dt.UTC)
 
 def frame(n, ext="png"):
     sha = f"{n:064x}"
-    return dict(path=f"frames/{sha}.{ext}", sha256=sha, runTime="run", validTime=str(n))
+    return dict(path=f"frames/{sha}.{ext}", sha256=sha, runTime=NOW.isoformat(), validTime=str(n), observedAt=NOW.isoformat())
 
 
 def opera(n=1):
@@ -17,9 +19,10 @@ def opera(n=1):
 
 
 def icon(n, timeline=False):
-    group = dict(runTime="run", segment="hourly",
+    group = dict(runTime=NOW.isoformat(), segment="hourly",
                  layers=[dict(id=k, frames=[frame(n+j) for j in range(24)]) for k in r.FIELDS])
-    return dict(schemaVersion=3 if timeline else 2, previewOnly=True, model="ICON-EU",
+    return dict(schemaVersion=3 if timeline else 2, previewOnly=True, model="ICON-EU", revision="a"*64,
+                **({"baseRevision": "a"*64, "runTime": NOW.isoformat()} if timeline else {}),
                 **({"runs": [group]} if timeline else group))
 
 
@@ -43,6 +46,7 @@ class Inventory:
 
     def delete(self, keys):
         self.batches.append(keys)
+        self.rows = [row for row in self.rows if row["Key"] not in keys]
 
 
 class Retention(unittest.TestCase):
@@ -120,3 +124,79 @@ class Retention(unittest.TestCase):
         self.assertFalse(r.valid("imgw", "revisions/"+"b"*64+".json"))
         self.assertFalse(r.valid("cells", frame(1)["path"]))
         self.assertNotIn("maps", r.ROOTS)
+
+    def test_expired_or_inconsistent(self):
+        self.store.docs["manifest.json"]["layers"][0]["frames"][0]["observedAt"] = (NOW-dt.timedelta(days=1)).isoformat()
+        with self.assertRaises(ValueError):
+            r.sweep(self.store, "opera", NOW, self.prev, True)
+        store = Inventory("icon")
+        store.docs = {"manifest.json": icon(0), "timeline.json": icon(24, True) | {"baseRevision": "b"*64}}
+        with self.assertRaises(ValueError):
+            r.pointers(store, "icon", NOW)
+        self.assertFalse(self.store.batches)
+
+    def test_post_delete_readback(self):
+        with patch.object(self.store, "delete"):
+            with self.assertRaises(ValueError):
+                r.sweep(self.store, "opera", NOW, self.prev, True)
+
+    def test_serialized_writer_and_kill_switch(self):
+        repo = "WSDL-Studio/namiar-maps"
+        now = NOW.replace(hour=9, minute=31)
+        store = Inventory("imgw")
+        def pointer(n):
+            return dict(schemaVersion=1, region="pl", revision="a"*64, layers=[
+                dict(id="radar", frames=[dict(url="/v1/weather/pl/radar/"+frame(n)["path"], observedAt=now.isoformat())]),
+                dict(id="radar-sum", frameCount=1, frames=[dict(url="/v1/weather/pl/radar/"+frame(2)["path"])])])
+        store.docs = {"current.json": pointer(1)}
+        for i in range(1, 5):
+            store.add(frame(i)["path"])
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+            "GITHUB_WORKFLOW_REF": repo+"/.github/workflows/weather-radar.yml@refs/heads/main",
+            "GITHUB_RUN_ID": "37", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "abc", "RUNNER_TEMP": tmp,
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REPOSITORY": repo}, clear=True), patch.object(r, "Remote", return_value=store), \
+                patch.object(r, "emit") as emit:
+            r.run("after", now)
+            emit.assert_not_called()
+            r.run("before", now)
+            store.docs["current.json"] = pointer(3)
+            os.environ["WEATHER_RETENTION"] = "off"
+            r.run("after", now)
+            emit.assert_not_called()
+            os.environ["WEATHER_RETENTION"] = "audit"
+            r.run("after", now)
+            self.assertEqual(emit.call_args.args[0]["eligible"], 1)
+            self.assertFalse(store.batches)
+            os.environ["WEATHER_RETENTION"] = "apply"
+            with patch.object(r, "enabled", return_value=True):
+                r.run("after", now)
+            self.assertEqual(store.batches, [[store.root+frame(4)["path"]]])
+            os.environ["GITHUB_REF"] = "refs/heads/other"
+            with self.assertRaises(ValueError):
+                r.run("before", now)
+
+    def test_refuse_partial_and_looping_s3_pages(self):
+        client = object.__new__(r.Remote)
+        for page in [dict(IsTruncated=False, Contents=[], KeyCount=1),
+                     dict(IsTruncated=True, Contents=[{}], NextContinuationToken="same"),
+                     dict(IsTruncated=False, Contents=[], NextContinuationToken="unexpected")]:
+            client.aws = Mock(return_value=page)
+            with self.assertRaises(ValueError):
+                list(client.list("frames/"))
+
+    def test_batch_acknowledgement(self):
+        client = object.__new__(r.Remote)
+        client.aws = Mock(return_value=dict(Deleted=[dict(Key="one")]))
+        client.delete(["one"])
+        with self.assertRaises(ValueError):
+            client.delete(["one", "two"])
+        client.aws.return_value["Errors"] = [dict(Key="one")]
+        with self.assertRaises(ValueError):
+            client.delete(["one"])
+
+    def test_schedule(self):
+        self.assertTrue(r.due("lightning-dev", NOW.replace(hour=21, minute=39)))
+        self.assertFalse(r.due("opera-dev", NOW.replace(hour=1, minute=39)))
+        self.assertTrue(r.due("icon-eu-dev", NOW))
+        self.assertFalse(r.enabled("icon", "audit"))

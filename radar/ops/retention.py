@@ -105,21 +105,36 @@ def protect(source, doc, timeline=False):
     return refs
 
 
-def pointers(store, source):
+def pointers(store, source, verify_at=None):
     root = ROOTS[source]
     names = ["current.json" if source == "imgw" else "manifest.json"]
     if source == "icon":
         names.append("timeline.json")
     refs, tags = set(), []
+    revision = None
     for name in names:
         doc, tag = store.pointer(root + name)
         check(tag)
+        if verify_at is not None:
+            if source == "icon":
+                if name == "manifest.json":
+                    revision = doc["revision"]
+                    check(HEX.fullmatch(revision))
+                else:
+                    check(doc["baseRevision"] == revision)
+                stamp, limit = doc["runTime"], 23400
+            elif source == "li":
+                stamp, limit = doc["windowEnd"], 900
+            else:
+                tail = doc["layers"][0]["frames"][-1]
+                stamp, limit = tail["observedAt"], 1920 if source in ("tops", "mask") else 600
+            check(0 <= (verify_at - dt.datetime.fromisoformat(stamp)).total_seconds() <= limit)
         refs.update(protect(source, doc, name == "timeline.json"))
         tags.append(tag)
     return refs, tags
 
 
-def inventory(store, source, now, protected):
+def inventory(store, source, now, protected, removed=()):
     root = ROOTS[source]
     prefix = root + "frames/"
     seen, old = set(), {}
@@ -141,8 +156,9 @@ def inventory(store, source, now, protected):
         stamp = dt.datetime.fromisoformat(row["LastModified"])
         check(stamp.tzinfo and stamp <= now + dt.timedelta(minutes=1))
         if now - stamp >= GRACE:
+            check(row["ETag"] and size > 0)
             old[name] = (stamp, size, row["ETag"])
-    check(protected <= seen)
+    check(protected <= seen and seen.isdisjoint(removed))
     report = dict(source=source, mode="audit", objects=len(seen), bytes=total, ignored=ignored,
                   protected=len(protected), eligible=len(old), eligibleBytes=sum(v[1] for v in old.values()),
                   deleted=0, deletedBytes=0)
@@ -150,7 +166,7 @@ def inventory(store, source, now, protected):
 
 
 def sweep(store, source, now, previous=None, apply=False):
-    current, tags = pointers(store, source)
+    current, tags = pointers(store, source, now if apply else None)
     protected = current | (previous or set())
     old, report = inventory(store, source, now, protected)
     check(pointers(store, source) == (current, tags))
@@ -167,6 +183,7 @@ def sweep(store, source, now, previous=None, apply=False):
             store.delete([ROOTS[source] + k for k in keys])
             report.update(deleted=len(keys), deletedBytes=sum(old[k][1] for k in keys))
             check(pointers(store, source) == (current, tags))
+            inventory(store, source, now, protected, keys)
     return report
 
 
@@ -201,13 +218,20 @@ class Remote:
             return json.loads(path.read_bytes()), reply['ETag']
 
     def list(self, prefix):
-        cursor = []
+        cursor, tokens = [], set()
         for _ in range(50):
             page = self.aws('list-objects-v2', '--prefix', prefix, '--no-paginate', *cursor)
-            yield from page.get('Contents', [])
+            rows = page.get('Contents', [])
+            check(isinstance(rows, list) and page.get('KeyCount', len(rows)) == len(rows))
+            check(not page.get('CommonPrefixes') and page.get('Prefix', prefix) == prefix)
+            yield from rows
             if page['IsTruncated'] is False:
+                check(not page.get('NextContinuationToken'))
                 return
-            cursor = ['--continuation-token', page['NextContinuationToken']]
+            token = page['NextContinuationToken']
+            check(page['IsTruncated'] is True and rows and token and token not in tokens)
+            tokens.add(token)
+            cursor = ['--continuation-token', token]
         raise RuntimeError('inventory exceeds safety limit')
 
     def delete(self, keys):
@@ -227,28 +251,57 @@ def guarded_writer():
     raise ValueError("unexpected workflow")
 
 
-def audit_all():
-    check(guarded_writer() == "icon-eu-dev" and os.environ["GITHUB_EVENT_NAME"] == "push")
-    from concurrent.futures import ThreadPoolExecutor
+def due(writer, now):
+    # ICON can produce 2496 frames per day. Its timer can slip by hours.
+    # Radar and satellite snapshots run in two short windows instead of every scan.
+    if writer == "icon-eu-dev":
+        return True
+    return now.hour in (9, 21) and 30 <= now.minute < 42
 
-    def audit(source):
+
+def enabled(source, switch):
+    policy = json.loads(Path(__file__).with_name("retention.json").read_bytes())
+    check(set(policy) == set(ROOTS) and set(policy.values()) <= {"audit", "apply"})
+    return policy[source] == "apply" and switch in ("", "apply")
+
+
+def eligible_writer(writer):
+    event = os.environ["GITHUB_EVENT_NAME"]
+    check(event == "workflow_dispatch" or
+          (writer == "icon-eu-dev" and event in ("schedule", "push")))
+    check(not os.getenv("LI_INSPECT_PRODUCT"))
+
+
+def run(phase, now):
+    writer = guarded_writer()
+    eligible_writer(writer)
+    check(phase in ("before", "after"))
+    switch = os.getenv("WEATHER_RETENTION", "")
+    if switch not in ("audit", "apply", "") or (phase == "before" and not due(writer, now)):
+        return
+    identity = [writer, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], os.environ["GITHUB_SHA"]]
+    for source in WRITERS[writer]:
+        file = Path(os.environ["RUNNER_TEMP"]) / ("weather-snapshot-" + source + ".json")
         try:
-            return sweep(Remote(), source, dt.datetime.now(dt.UTC))
+            if phase == "before":
+                refs, _ = pointers(Remote(), source)
+                with file.open("x") as out:
+                    json.dump(dict(job=identity, frames=sorted(refs), time=now.isoformat()), out)
+                continue
+            if not file.exists() or (source in ("cells", "icon", "mask", "tops") and
+                                     os.getenv("RESULT_"+source.upper()) != "success"):
+                continue
+            snapshot = json.loads(file.read_bytes())
+            age = now - dt.datetime.fromisoformat(snapshot["time"])
+            check(snapshot["job"] == identity and dt.timedelta() <= age <= dt.timedelta(minutes=24))
+            refs = set(snapshot["frames"])
+            check(refs and all(valid(source, k) for k in refs))
+            emit(sweep(Remote(), source, now, refs, enabled(source, switch)))
         except Exception as exc:
-            return dict(source=source, mode="audit", error=type(exc).__name__)
-
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        for report in pool.map(audit, ROOTS):
-            emit(report)
+            # Do not log account details, paths, response bodies or credentials.
+            print(f"::warning::Weather retention {phase} incomplete for {source} ({type(exc).__name__})", flush=True)
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["audit-all"]:
-        audit_all()
-    else:
-        source, = sys.argv[1:]
-        check(source in ("imgw", "opera"))
-        now = dt.datetime.now(dt.UTC)
-        if now.hour == 2 and now.minute < 10 and source in WRITERS[guarded_writer()]:
-            # Keep both existing readers in audit mode until the inventories have been reviewed.
-            emit(sweep(Remote(), source, now, protect(source, json.load(sys.stdin))))
+    phase, = sys.argv[1:]
+    run(phase, dt.datetime.now(dt.UTC))

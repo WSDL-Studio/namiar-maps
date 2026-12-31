@@ -30,6 +30,16 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r ../../.github/requirements/opera.txt
           python -m unittest -v test_convert test_publish
+      - name: Remember protected weather frames
+        if: success() && github.ref == 'refs/heads/main' && vars.WEATHER_RETENTION != 'off'
+        continue-on-error: true
+        env:
+          WEATHER_RETENTION: ${{ vars.WEATHER_RETENTION }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          timeout -k 2s 12s python radar/ops/retention.py before || echo "::warning::Optional weather retention before failed or timed out"
       - name: Publish one incremental DEV snapshot
         env:
           OPERA_R2_DEV: ${{ vars.OPERA_R2_DEV }}
@@ -54,3 +64,14 @@ jobs:
       - name: Report independent storm availability
         if: always() && steps.cells.outcome == 'failure'
         run: echo "::warning::Storm cells unavailable. Check the correlation step."
+      - name: Verify and trim unreferenced DEV weather frames
+        if: success() && github.ref == 'refs/heads/main' && vars.WEATHER_RETENTION != 'off'
+        continue-on-error: true
+        env:
+          RESULT_CELLS: ${{ steps.cells.outcome }}
+          WEATHER_RETENTION: ${{ vars.WEATHER_RETENTION }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          timeout -k 2s 40s python radar/ops/retention.py after || echo "::warning::Optional weather retention after failed or timed out"
