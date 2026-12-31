@@ -218,21 +218,17 @@ class Remote:
             return json.loads(path.read_bytes()), reply['ETag']
 
     def list(self, prefix):
-        cursor, tokens = [], set()
-        for _ in range(50):
-            page = self.aws('list-objects-v2', '--prefix', prefix, '--no-paginate', *cursor)
-            rows = page.get('Contents', [])
-            check(isinstance(rows, list) and page.get('KeyCount', len(rows)) == len(rows))
-            check(not page.get('CommonPrefixes') and page.get('Prefix', prefix) == prefix)
-            yield from rows
-            if page['IsTruncated'] is False:
-                check(not page.get('NextContinuationToken'))
-                return
-            token = page['NextContinuationToken']
-            check(page['IsTruncated'] is True and rows and token and token not in tokens)
-            tokens.add(token)
-            cursor = ['--continuation-token', token]
-        raise RuntimeError('inventory exceeds safety limit')
+        # AWS CLI v2 follows the service's continuation tokens in one process.
+        # Keep each verification independent. Never resume from a partial inventory.
+        result = self.aws('list-objects-v2', '--prefix', prefix, '--page-size', '1000',
+                          '--max-items', '50000')
+        rows = result.get('Contents', [])
+        check(isinstance(rows, list) and 0 < len(rows) < 50000)
+        check(not result.get('CommonPrefixes') and result.get('Prefix', prefix) == prefix)
+        check(not result.get('NextToken') and not result.get('NextContinuationToken'))
+        check(result.get('IsTruncated', False) is False)
+        check(result.get('KeyCount', len(rows)) == len(rows))
+        yield from rows
 
     def delete(self, keys):
         with tempfile.TemporaryDirectory() as tmp:

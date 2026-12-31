@@ -176,14 +176,24 @@ class Retention(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.run("before", now)
 
-    def test_refuse_partial_and_looping_s3_pages(self):
+    def test_refuse_partial_and_truncated_s3_inventories(self):
         client = object.__new__(r.Remote)
-        for page in [dict(IsTruncated=False, Contents=[], KeyCount=1),
+        for page in [dict(IsTruncated=False, Contents=[{}], KeyCount=2),
+                     dict(Contents=[{}], NextToken="cli-cursor"),
+                     dict(Contents=[{}]*50000),
                      dict(IsTruncated=True, Contents=[{}], NextContinuationToken="same"),
                      dict(IsTruncated=False, Contents=[], NextContinuationToken="unexpected")]:
             client.aws = Mock(return_value=page)
             with self.assertRaises(ValueError):
                 list(client.list("frames/"))
+
+    def test_one_process_per_complete_inventory(self):
+        client = object.__new__(r.Remote)
+        rows = [dict(Key=str(i)) for i in range(6413)]
+        client.aws = Mock(return_value=dict(Contents=rows, Prefix="frames/"))
+        self.assertEqual(list(client.list("frames/")), rows)
+        client.aws.assert_called_once_with("list-objects-v2", "--prefix", "frames/", "--page-size", "1000",
+                                           "--max-items", "50000")
 
     def test_batch_acknowledgement(self):
         client = object.__new__(r.Remote)
