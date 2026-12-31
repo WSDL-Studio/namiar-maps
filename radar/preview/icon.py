@@ -24,7 +24,7 @@ ACC = ["TOT_PREC", "RAIN_GSP", "RAIN_CON", "SNOW_GSP", "SNOW_CON"]
 WIND = ["U_10M", "V_10M", "VMAX_10M"]
 PARAM = dict(zip(ACC + WIND + ["CLAT", "CLON"], [(1, 52), (1, 77), (1, 76), (1, 56), (1, 55),
                                                 (2, 2), (2, 3), (2, 22), (191, 1), (191, 2)]))
-PARAM.update(CLCT=(6, 1), WW=(19, 25))
+PARAM.update(CLCT=(6, 1), CLDEPTH=(6, 198), WW=(19, 25))
 HOUR = timedelta(hours=1)
 
 
@@ -177,7 +177,8 @@ def main():
     data, target_tag = store.get(store.prefix + key)
     if data:
         require(timestamp(json.loads(data)["runTime"]) <= run, "older target")
-    store.put(key, encode({"runTime": iso(run)}), target_tag)
+    # Signal a bounded handover, not an instruction to hide the last complete forecast.
+    store.put(key, encode({"runTime": iso(run), "startedAt": iso(t)}), target_tag)
     doc, files = build(run, lambda k, h: get(url(run, k) + f"PT{h:03}H00M.grib2"))
     publish(store, doc, files, tag, check)
 

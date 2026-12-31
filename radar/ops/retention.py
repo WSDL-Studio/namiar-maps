@@ -77,6 +77,13 @@ def protect(source, doc, timeline=False):
             check(HEX.fullmatch(doc["timelineRevision"]) and HEX.fullmatch(doc["revision"]))
             rows = doc["terms"]
             check(1 <= len(rows) <= 56 and len({r["validTime"] for r in rows}) == len(rows))
+            if "timeline" in doc:
+                check(doc["timelineRevision"] == doc["timeline"]["revision"])
+                protect("icon", doc["timeline"], True)
+                doc = {k: v for k, v in doc.items() if k != "timeline"}
+            depth = [r["cloudDepth"] for r in rows if "cloudDepth" in r]
+            if depth:
+                collect(depth, 56)
             for field in ("cloudCover", "weatherCode"):
                 collect([r[field] for r in rows], 56)
         elif source == "icon":
@@ -98,6 +105,10 @@ def protect(source, doc, timeline=False):
             expected, limit = LAYERS[source]
             check(doc["schemaVersion"] == 2 and layer["id"] == expected)
             collect(layer["frames"], limit)
+            if source == "mask":
+                details = [f["detail"] for f in layer["frames"] if "detail" in f]
+                if details:
+                    collect(details, limit)
 
     # Refuse unknown additional frame-bearing structures instead of ignoring them.
     def walk(v):
@@ -141,6 +152,14 @@ def pointers(store, source, verify_at=None):
             check(0 <= (verify_at - dt.datetime.fromisoformat(stamp)).total_seconds() <= limit)
         refs.update(protect(source, doc, name == "timeline.json"))
         tags.append(tag)
+    if source == "icon":
+        # A concurrent handover can still expose the previous immutable frames via v4.
+        paired, tag = store.pointer(root + "sky/manifest.json")
+        check(tag)
+        tags.append(tag)
+        if "timeline" in paired:
+            check(paired["timelineRevision"] == paired["timeline"]["revision"])
+            refs.update(protect("icon", paired["timeline"], True))
     return refs, tags
 
 

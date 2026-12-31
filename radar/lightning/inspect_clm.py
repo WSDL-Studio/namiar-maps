@@ -134,7 +134,7 @@ def grid(f):
     return indexes(lon, lat, axes, projection)
 
 
-def classes(f, row, col):
+def classes(f, row, col, *, detailed=False):
     top, left = row.min(), col.min()
     window = np.s_[top:row.max()+1, left:col.max()+1]
 
@@ -153,7 +153,7 @@ def classes(f, row, col):
     state = read("cloud_state", CLOUD)
     quality = read("quality_overall_processing", QUALITY)
     # Do not present low confidence, snow, ice, ash or dust as clear skies.
-    codes = np.array([0, 1, 2, 2, 0, 0, 0, 0, 0, 0], dtype=np.uint8)[state]
+    codes = np.array([0, 1, 2, 3 if detailed else 2, 0, 0, 0, 0, 0, 0], dtype=np.uint8)[state]
     codes[quality != 1] = 0
     require(codes.any(), "no usable observations")
     return codes
@@ -169,7 +169,7 @@ def png(codes):
             + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
 
 
-def convert(candidate, download, times, clock=time.time):
+def convert(candidate, download, times, clock=time.time, *, detail=None):
     end, updated, product, digest = candidate
     raw = download(product, collection=COLLECTION)
     times.append(time.perf_counter())
@@ -181,7 +181,10 @@ def convert(candidate, download, times, clock=time.time):
                 and f.attrs["time_coverage_start"] == start.encode(), "unexpected NetCDF")
         coords = grid(f)
         times.append(time.perf_counter())
-        codes = classes(f, *coords)
+        states = classes(f, *coords, detailed=True)
+        codes = np.minimum(states, 2)
+        if detail is not None:
+            detail.append(png(states))
     times.append(time.perf_counter())
     image = png(codes)
     times.append(time.perf_counter())
@@ -190,6 +193,7 @@ def convert(candidate, download, times, clock=time.time):
     ms["total"] = round((times[-1] - times[0]) * 1000)
     return image, {"source": COLLECTION, "end": iso(end), "catalogLagSeconds": round(updated - end),
                    "ageSeconds": round(clock() - end), "zipBytes": len(raw), "netcdfBytes": len(data),
+                   "states": np.bincount(states.ravel(), minlength=4).tolist(),
                    "pngBytes": len(image), "unknownClearCloud": np.bincount(codes.ravel(), minlength=3).tolist(),
                    "milliseconds": ms}
 
