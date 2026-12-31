@@ -24,6 +24,7 @@ ACC = ["TOT_PREC", "RAIN_GSP", "RAIN_CON", "SNOW_GSP", "SNOW_CON"]
 WIND = ["U_10M", "V_10M", "VMAX_10M"]
 PARAM = dict(zip(ACC + WIND + ["CLAT", "CLON"], [(1, 52), (1, 77), (1, 76), (1, 56), (1, 55),
                                                 (2, 2), (2, 3), (2, 22), (191, 1), (191, 2)]))
+PARAM.update(CLCT=(6, 1), WW=(19, 25))
 HOUR = timedelta(hours=1)
 
 

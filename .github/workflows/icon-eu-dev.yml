@@ -1,11 +1,12 @@
-name: ICON-EU 24h DEV
+name: ICON-EU weather timeline DEV
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths: [".github/workflows/icon-eu-dev.yml", "radar/preview/icon.py"]
   schedule:
-    - cron: "8,38 */3 * * *"
+    # Backup until the DEV scheduler has adopted the new publisher.
+    - cron: "17 */3 * * *"
 
 permissions:
   contents: read
@@ -70,10 +71,28 @@ jobs:
             exit 0
           fi
           timeout -k 2s "${remaining}s" python radar/preview/timeline.py
+      - name: Publish cloud cover and weather codes independently
+        id: sky
+        if: success() && steps.timeline.outcome == 'success' && vars.ICON_SKY_R2_DEV != 'false'
+        continue-on-error: true
+        env:
+          ICON_EU_R2_DEV: "true"
+          ICON_SKY_R2_DEV: "true"
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          remaining=$((758 - $(date +%s) + ICON_STARTED))
+          if (( remaining < 30 )); then
+            echo "::warning::Sky update skipped to preserve the publication budget"
+            exit 0
+          fi
+          timeout -k 2s "$((remaining < 180 ? remaining : 180))s" python radar/preview/sky.py
       - name: Verify and trim unreferenced DEV weather frames
         if: success() && github.ref == 'refs/heads/main' && vars.WEATHER_RETENTION != 'off'
         continue-on-error: true
         env:
+          RESULT_SKY: ${{ steps.sky.outcome }}
           RESULT_ICON: ${{ steps.timeline.outcome }}
           WEATHER_RETENTION: ${{ vars.WEATHER_RETENTION }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
