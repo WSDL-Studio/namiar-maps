@@ -29,6 +29,18 @@ def simplify(pts, tol=TOLERANCE_M):
     xy = [(p[2] * 111_320 * math.cos(lat0), p[1] * 110_540) for p in pts]
     return [pts[i][0] for i in dp(xy, tol)]
 
+
+
+def kept_points(pts, cols):
+    """Ids of the points of one way that its trail line keeps.
+
+    A trail alone on its way is drawn on the way itself, so it keeps every point: simplified by 4 m it cut the
+    bends and ran a few metres beside the path and beside a planned route at the deepest zoom. Several trails on
+    one way are drawn side by side; only those lines are simplified, as an offset line turns fine zigzags into spikes.
+    """
+    return [p[0] for p in pts] if len(cols) == 1 else simplify(pts)
+
+
 COLORS = ('red', 'blue', 'green', 'yellow', 'black')
 
 # Pas szlaku w półpasach od osi drogi: m4…m1 w lewo, 0 – na osi, p1…p4 w prawo. Szlak idący drogą sam leży
@@ -177,9 +189,9 @@ def main(src, out):
             continue
         if not all(nd.location.valid() for nd in way.nodes):
             continue
-        # Uproszczenie każdej drogi osobno (krótkie listy – szybko); końce zostają, więc łączenie dalej działa.
+        # Each way on its own (short lists, fast); its ends always stay, so joining the ways below still works.
         pts = [(nd.ref, nd.location.lat, nd.location.lon) for nd in way.nodes]
-        keep = set(simplify(pts))
+        keep = set(kept_points(pts, cols))
         parts.append((way.id, tuple(sorted(cols)), [p for p in pts if p[0] in keep], max(way.version, 1), way.timestamp))
     # Łączenie kolejnych odcinków o tych samych kolorach w długie linie – kreskowanie szlaku idzie wtedy równo,
     # a nie zaczyna się od nowa na każdym kawałku ulicy (szlaki w miastach wyglądały na poszarpane).
