@@ -87,7 +87,7 @@ jobs:
             exit 1
           }
 
-      - name: Measure one FCI cloud top scan after the existing products
+      - name: Publish optional FCI cloud tops paired with the mask
         if: steps.mask.outcome == 'success' && vars.FCI_CTTH_R2_DEV != 'false'
         continue-on-error: true
         env:

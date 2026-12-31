@@ -85,7 +85,8 @@ def publish(store, get=clm.catalog, fetch=download, clock=time.time):
         store.put(name, image, content_type="image/png")
     require(store.get(name)[0] == image, "cloud frame readback failed")
     history = [f for f in frames if end - WINDOW < stamp(f["windowEnd"]) < end]
-    history.append(dict(path=path, size=len(image), sha256=digest, windowStart=iso(end - 600),
+    history.append(dict(path=path, size=len(image), sha256=digest, platform=clm.ID.fullmatch(candidate[2])[1],
+                        windowStart=iso(end - 600),
                         windowEnd=iso(end), observedAt=iso(end)))
     body = manifest(history, end, updated, clock())
     previous_index(body)
