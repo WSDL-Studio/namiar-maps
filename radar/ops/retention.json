@@ -1,1 +1,9 @@
-{"imgw":"audit","opera":"audit"}
+{
+  "imgw": "apply",
+  "opera": "apply",
+  "cells": "apply",
+  "li": "apply",
+  "mask": "apply",
+  "tops": "apply",
+  "icon": "apply"
+}

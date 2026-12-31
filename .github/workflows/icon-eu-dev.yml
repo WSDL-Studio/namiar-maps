@@ -35,6 +35,16 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r .github/requirements/icon-eu.txt
           python -m unittest discover -s radar/preview
+      - name: Remember protected weather frames
+        if: success() && github.ref == 'refs/heads/main' && vars.WEATHER_RETENTION != 'off'
+        continue-on-error: true
+        env:
+          WEATHER_RETENTION: ${{ vars.WEATHER_RETENTION }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          timeout -k 2s 12s python radar/ops/retention.py before || echo "::warning::Optional weather retention before failed or timed out"
       - name: Publish one complete run
         env:
           ICON_EU_R2_DEV: "true"
@@ -43,6 +53,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
         run: python radar/preview/icon.py
       - name: Extend the verified DEV timeline without blocking the base forecast
+        id: timeline
         if: success() && vars.ICON_HISTORY_R2_DEV != 'false'
         continue-on-error: true
         env:
@@ -59,14 +70,15 @@ jobs:
             exit 0
           fi
           timeout -k 2s "${remaining}s" python radar/preview/timeline.py
-      - name: Audit immutable DEV weather frames after a workflow update
-        if: github.event_name == 'push' && !cancelled()
+      - name: Verify and trim unreferenced DEV weather frames
+        if: success() && github.ref == 'refs/heads/main' && vars.WEATHER_RETENTION != 'off'
         continue-on-error: true
         env:
+          RESULT_ICON: ${{ steps.timeline.outcome }}
+          WEATHER_RETENTION: ${{ vars.WEATHER_RETENTION }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
         run: |
-          if (( $(date +%s) - ICON_STARTED < 716 )); then
-            timeout -k 2s 90s python radar/ops/retention.py audit-all
-          fi
+          if (( $(date +%s) - ICON_STARTED > 770 )); then exit 0; fi
+          timeout -k 2s 40s python radar/ops/retention.py after || echo "::warning::Optional weather retention after failed or timed out"

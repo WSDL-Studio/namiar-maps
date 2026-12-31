@@ -8,8 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
-import sys
 import tempfile
 import time
 from urllib.parse import quote
@@ -180,7 +178,7 @@ def previous(doc, now):
     return result
 
 
-def publish(store, now, listing=discover, convert=render, batch=3, clock=None, after=None, metrics=None):
+def publish(store, now, listing=discover, convert=render, batch=3, clock=None, metrics=None):
     """Validate all inputs before writes. The only mutable key is swapped last with CAS."""
     started = time.monotonic()
     raw, etag = store.read(INDEX)
@@ -195,8 +193,6 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None, a
                if (latest-t).total_seconds() < WINDOW and
                (t not in kept or kept[t]["sourceETag"] != scans[t][1])]
     if not pending:
-        if after:
-            after(raw)
         return "unchanged"
     conversion = time.monotonic()
     blobs = {}
@@ -227,8 +223,6 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None, a
                 raise c.NoCoverage("no fresh covered scan")
             latest = max(accepted)
         if not accepted:
-            if after:
-                after(raw)
             return "unchanged"
     frames = [kept[t] for t in sorted(kept) if (latest-t).total_seconds() < WINDOW]
     previous(manifest(frames, now), now)
@@ -263,8 +257,6 @@ def publish(store, now, listing=discover, convert=render, batch=3, clock=None, a
             scan_age_at_commit_s=round((finish - latest).total_seconds() + end - committing, 2),
             converted=len(accepted),
         )
-    if after and raw:
-        after(raw)
     return f'{doc["revision"]} {len(frames)}/36 latest={latest.strftime(ISO)}'
 
 
@@ -390,7 +382,7 @@ def scheduled(store, scans, now, metrics):
     if scans and (now - max(scans)).total_seconds() <= LAG:
         try:
             return publish(store, now, listing=lambda _: scans, clock=utcnow,
-                           after=retention, metrics=metrics)
+                           metrics=metrics)
         except c.NoCoverage:
             no_coverage = True
 
@@ -418,12 +410,6 @@ def scheduled(store, scans, now, metrics):
     return metrics["source_status"] + " (repeat, no publication)"
 
 
-def retention(raw):
-    if utcnow().hour == 2:
-        script = Path(__file__).resolve().parents[1] / "ops" / "retention.py"
-        subprocess.run([sys.executable, str(script), "opera"], check=True, input=raw, timeout=180)
-
-
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     target = cli.add_mutually_exclusive_group(required=True)
@@ -443,7 +429,7 @@ if __name__ == "__main__":
                 finally:
                     print("OPERA_TIMING " + json.dumps(metrics, sort_keys=True), flush=True)
             else:
-                result = publish(store, utcnow(), clock=utcnow, after=retention if args.r2_dev else None)
+                result = publish(store, utcnow(), clock=utcnow)
             print(utcnow(), result, flush=True)
         except Exception as exc:
             if not args.loop:

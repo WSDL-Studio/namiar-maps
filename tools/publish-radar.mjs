@@ -297,12 +297,8 @@ async function main(mode) {
   if (mode === 'github') publishRelease(github(),next,{layers:old.layers,bytes:previous},files,result.unchanged);
   else if (mode === 'r2') {
     const started = Date.now();
-    const before = await mirror({...r2(),ensureFrames},result.unchanged ? old : doc,files,now);
+    await mirror({...r2(),ensureFrames},result.unchanged ? old : doc,files,now);
     console.log('Verified R2 radar mirror in ' + (Date.now() - started) + ' ms');
-    if (before && new Date().getUTCHours() === 2) {
-      execFileSync('python3',['radar/ops/retention.py','imgw'],
-        {input:JSON.stringify(before),stdio:['pipe','inherit','inherit'],timeout:180000});
-    }
   }
   else check(mode === 'check','expected check, github or r2');
 }
