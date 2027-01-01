@@ -88,6 +88,22 @@ jobs:
             exit 0
           fi
           timeout -k 2s "$((remaining < 180 ? remaining : 180))s" python radar/preview/sky.py
+      - name: Add regional motion frames within the existing time budget
+        if: success() && steps.sky.outcome == 'success' && vars.ICON_MOTION_R2_DEV != 'false'
+        continue-on-error: true
+        env:
+          ICON_EU_R2_DEV: "true"
+          ICON_MOTION_R2_DEV: "true"
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          remaining=$((754 - $(date +%s) + ICON_STARTED))
+          if (( remaining < 50 )); then
+            echo "::warning::Skipping motion to preserve the retention window"
+            exit 0
+          fi
+          timeout -k 2s "$((remaining < 75 ? remaining : 75))s" python radar/preview/motion_pack.py
       - name: Verify and trim unreferenced DEV weather frames
         if: success() && github.ref == 'refs/heads/main' && vars.WEATHER_RETENTION != 'off'
         continue-on-error: true
