@@ -53,6 +53,7 @@ function release(fail) {
   const remote = new Map([[index,old],[retained,png],[stale,png]]);
   const api = {
     list: () => [...remote.keys()],
+    indexMissing: () => !remote.has(index),
     upload: name => remote.set(name,fail === 'frame' ? corrupt : png),
     download: name => remote.get(name),
     switchManifest: restore => remote.set(index, restore ? old : fail === 'manifest' ? corrupt : next),
@@ -71,6 +72,60 @@ publishRelease(api,next,previous,files,false);
 assert.equal(remote.get(index),next);
 assert.ok(remote.has(retained));
 assert.ok(!remote.has(stale));
+
+// A GitHub 500 can arrive before deletion, between delete and upload, or after commit.
+for (const state of ['old','missing','committed','persistent','forbidden','concurrent','during-delay']) {
+  const {api, remote} = release();
+  const other = Buffer.from(JSON.stringify(example('10')));
+  const pauses = [];
+  let writes = 0;
+  let restores = 0;
+  api.switchManifest = restore => {
+    if (restore) { restores++; remote.set(index,old); return; }
+    writes++;
+    if (writes > 1 && state !== 'persistent') { remote.set(index,next); return; }
+    if (state === 'missing' || state === 'persistent') remote.delete(index);
+    if (state === 'committed') remote.set(index,next);
+    if (state === 'concurrent') remote.set(index,other);
+    throw Object.assign(Error('gh failed'), {stderr:Buffer.from(state === 'forbidden' ? 'HTTP 403' : 'HTTP 500')});
+  };
+  const publish = () => publishRelease(api,next,previous,files,false,ms => {
+    pauses.push(ms);
+    if (state === 'during-delay') remote.set(index,other);
+  });
+  if (state === 'concurrent' || state === 'during-delay') {
+    assert.throws(publish,/release changed/);
+    assert.equal(remote.get(index),other);
+    assert.equal(writes,1);
+  } else if (state === 'persistent' || state === 'forbidden') {
+    assert.throws(publish,/gh failed/);
+    assert.equal(remote.get(index),old);
+    assert.equal(writes,state === 'persistent' ? 3 : 1);
+    assert.deepEqual(pauses,state === 'persistent' ? [1000,2000] : []);
+  } else {
+    publish();
+    assert.equal(remote.get(index),next);
+    assert.equal(writes,state === 'committed' ? 1 : 2);
+    assert.deepEqual(pauses,state === 'committed' ? [] : [1000]);
+  }
+  assert.equal(restores,state === 'persistent' ? 1 : 0);
+  assert.equal(remote.has(stale),remote.get(index) !== next);
+}
+
+{
+  const {api,remote} = release();
+  const download = api.download;
+  let writes = 0;
+  api.switchManifest = () => { writes++; remote.set(index,next); };
+  api.download = name => {
+    if (name === index && writes) throw Error('readback unavailable');
+    return download(name);
+  };
+  assert.throws(() => publishRelease(api,next,previous,files,false),/readback unavailable/);
+  assert.equal(writes,1);
+  assert.equal(remote.get(index),next);
+  assert.ok(remote.has(stale));
+}
 
 const events = [];
 const store = {
