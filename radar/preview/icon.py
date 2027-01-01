@@ -5,6 +5,7 @@ import io
 import json
 import struct
 import time
+import urllib.error
 import urllib.request
 
 import imagecodecs
@@ -168,7 +169,17 @@ def main():
         print("Already published", old["runTime"])
         return
     for var in ACC + WIND:
-        if b'PT024H00M.grib2' not in get(url(run, var)):
+        try:
+            directory = get(url(run, var))
+        except urllib.error.HTTPError as error:
+            # DWD sometimes creates the new cycle directory after the first poll.
+            # Only a missing listing during handover may reuse a still-valid run.
+            if error.code != 404 or not old or now() - run >= 3 * HOUR:
+                raise
+            check(old)
+            print(f"::warning::Waiting for DWD {iso(run)} {var} directory. Keeping {old['runTime']}.")
+            return
+        if b'PT024H00M.grib2' not in directory:
             require(old, "initial cycle incomplete")
             check(old)
             print("Waiting for +24", var)

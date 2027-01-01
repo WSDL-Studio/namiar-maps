@@ -13,30 +13,23 @@ on:
   schedule:
     # 1. dzień miesiąca, 01:41 UTC.
     - cron: "41 1 1 * *"
-  # Zmiana regionów albo workflow na main – od razu nowe mapy (gałęzie robocze nie budują).
+  # Rebuild on changes to map inputs only. CI, catalogue and delivery edits
+  # can use workflow_dispatch when a new set of maps is actually needed.
   push:
     branches: [main]
     paths:
       - "regions.json"
-      - ".github/workflows/maps.yml"
-      - "tools/**"
-      # Narzędzia innych akcji i testy nie zmieniają map (3.12: zmiana conditions.py uruchomiła pełną przebudowę).
-      - "!tools/safety.py"
-      - "!tools/conditions.py"
-      - "!tools/closures_watch.py"
-      - "!tools/brouter_ref.py"
-      - "!tools/hazards_probe.py"
-      - "!tools/walkgraph.py"
-      - "!tools/walktiles.py"
-      - "!tools/wiki_texts.py"
-      - "!tools/powiaty.py"
-      - "!tools/publish-radar.mjs"
-      - "!tools/radar.py"
-      - "!tools/cosmo.py"
-      - "!tools/imgw_http.py"
-      - "!tools/tests/**"
-      # Only the separate vector pipeline consumes this helper. Keep its own validation workflow.
-      - "!tools/fetch_map_runtime.py"
+      - ".github/actions/map-tools/writer.py"
+      - ".github/requirements/map-tools.txt"
+      - "tools/areas.py"
+      - "tools/buildings.py"
+      - "tools/common.py"
+      - "tools/contours.py"
+      - "tools/extra_pois.py"
+      - "tools/protected.py"
+      - "tools/tag_mapping.py"
+      - "tools/trails.py"
+      - "tools/water_labels.py"
 
 permissions:
   contents: read

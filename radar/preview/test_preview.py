@@ -1,4 +1,5 @@
 import unittest
+from urllib.error import HTTPError
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -26,6 +27,28 @@ def flash(age=1):
 
 
 class Tests(unittest.TestCase):
+    def test_only_a_missing_new_directory_can_wait_for_the_next_poll(self):
+        for status, age, minutes, expected in [
+            (404, 5, 23, None), (404, None, 23, HTTPError), (404, 8, 23, ValueError),
+            (404, 6, 60, HTTPError), (403, 5, 23, HTTPError), (503, 5, 23, HTTPError),
+        ]:
+            at = T.replace(hour=17, minute=0) + timedelta(minutes=minutes)
+            old = {"runTime": icon.iso(at.replace(minute=0) - timedelta(hours=age))} if age else None
+            error = HTTPError("directory", status, "unavailable", {}, None)
+            with (self.subTest(status=status, age=age, minutes=minutes),
+                  patch.object(icon, "Store") as store,
+                  patch.object(icon, "now", return_value=at),
+                  patch.object(icon, "current", return_value=(old, None)),
+                  patch.object(icon, "get", side_effect=error),
+                  patch.object(icon, "publish") as publish):
+                if expected:
+                    with self.assertRaises(expected):
+                        icon.main()
+                else:
+                    icon.main()
+                store.return_value.put.assert_not_called()
+                publish.assert_not_called()
+
     def test_same_run_input_two_grids(self):
         import regional
         grids = []
