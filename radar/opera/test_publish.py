@@ -678,7 +678,7 @@ class ScheduledDiscovery(unittest.TestCase):
 
 
 class Arrival(unittest.TestCase):
-    def simulate(self, start, available, latency=0):
+    def simulate(self, start, available, latency=0, lag=None):
         scan = dt.datetime(2026, 12, 18, 23, 55, tzinfo=dt.UTC)
         elapsed = start
         probes = []
@@ -695,11 +695,12 @@ class Arrival(unittest.TestCase):
             probes.append(elapsed)
             ready = elapsed >= available
             advance(latency)
-            return {scan: ('dbzh', 'tag')} if ready else {}
+            previous = {scan - lag: ('old', 'tag')} if lag else {}
+            return {scan: ('dbzh', 'tag')} if ready else previous
 
         with patch("builtins.print"):
             data = p.await_scan(listing, clock, advance)
-        self.assertEqual(bool(data), probes[-1] >= available)
+        self.assertEqual(scan in data, probes[-1] >= available)
         return probes
 
     def test_on_time(self):
@@ -707,6 +708,11 @@ class Arrival(unittest.TestCase):
 
     def test_delayed_crosses_midnight(self):
         self.assertEqual(self.simulate(350, 399), [350, 390, 450])
+
+    def test_single_late_scan_gets_one_last_probe(self):
+        self.assertEqual(self.simulate(344, 460, lag=STEP), [344, 390, 450, 470])
+        self.assertEqual(self.simulate(346, 999, lag=STEP), [346, 390, 450, 470])
+        self.assertEqual(self.simulate(344, 999, lag=2 * STEP), [344, 390, 450])
 
     def test_bounded_outage(self):
         self.assertEqual(self.simulate(244, 999), [260, 270, 285, 300, 330, 390, 450])

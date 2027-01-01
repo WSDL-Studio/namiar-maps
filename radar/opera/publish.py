@@ -362,6 +362,15 @@ def await_scan(listing=discover, clock=utcnow, sleep=time.sleep, metrics=None):
         calls += 1
         if scans and max(scans) >= target:
             break
+    # If exactly one scan is late, allow one final ORD check in this job.
+    # Do not extend the publication freshness limit or poll through a wider outage.
+    age = (clock() - target).total_seconds()
+    if scans and max(scans) == target - dt.timedelta(seconds=STEP) and 450 <= age <= 462:
+        sleep(470 - age)
+        now = clock()
+        if (now - target).total_seconds() <= 472:
+            scans = listing(now)
+            calls += 1
     if metrics is not None:
         metrics["last_listing_age_s"] = round((clock() - target).total_seconds(), 2)
         metrics["listings"] = calls
