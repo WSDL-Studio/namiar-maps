@@ -25,7 +25,7 @@ ACC = ["TOT_PREC", "RAIN_GSP", "RAIN_CON", "SNOW_GSP", "SNOW_CON"]
 WIND = ["U_10M", "V_10M", "VMAX_10M"]
 PARAM = dict(zip(ACC + WIND + ["CLAT", "CLON"], [(1, 52), (1, 77), (1, 76), (1, 56), (1, 55),
                                                 (2, 2), (2, 3), (2, 22), (191, 1), (191, 2)]))
-PARAM.update(CLCT=(6, 1), CLDEPTH=(6, 198), WW=(19, 25))
+PARAM.update(CLCT=(6, 1), CLDEPTH=(6, 198), WW=(19, 25), SNOWLMT=(1, 204))
 HOUR = timedelta(hours=1)
 
 
@@ -77,13 +77,28 @@ def decode(b, var, h, run):
     else:
         require(int.from_bytes(p[7:9]) == 0, "unexpected interval")
     n, template, ref, e, f, bits, _, flags, block, rsi = struct.unpack(">IHfHHBBBBH", d[5][5:])
-    require(template == 42 and n == 768608 and d[6][5] == 255 and f == 0 and bits in (0, 16)
+    require(template == 42 and f == 0 and bits in (0, 16)
             and (flags, block, rsi) == (14, 32, 128), "unsupported packing")
-    if not bits:
-        return np.full(n, ref, np.float32)
-    raw = imagecodecs.aec_decode(d[7][5:], bitspersample=bits, flags=flags, blocksize=block,
-                                 rsi=rsi, out=n*2+4096)
-    return ref + np.frombuffer(raw, ">u2", n).astype(np.float32) * 2.**(32768-e if e >= 32768 else e)
+    if var == "SNOWLMT":
+        require(p[22] == 4 and p[28] == 101, "wrong snow level surfaces")
+    mask = None
+    if var == "SNOWLMT" and d[6][5] == 0:
+        require(len(d[6]) == 6 + 768608//8, "wrong bitmap size")
+        mask = np.unpackbits(np.frombuffer(d[6], np.uint8, offset=6)).astype(bool)
+        require(mask.sum() == n, "wrong bitmap count")
+    else:
+        require(n == 768608 and d[6][5] == 255, "unsupported bitmap")
+    if bits and n:
+        raw = imagecodecs.aec_decode(d[7][5:], bitspersample=bits, flags=flags, blocksize=block,
+                                     rsi=rsi, out=n*2+4096)
+        values = ref + np.frombuffer(raw, ">u2", n).astype(np.float32) * 2.**(32768-e if e >= 32768 else e)
+    else:
+        values = np.full(n, ref, np.float32)
+    if mask is None:
+        return values
+    grid = np.full(mask.size, np.nan, np.float32)
+    grid[mask] = values
+    return grid
 
 
 def xyz(lat, lon):
