@@ -80,7 +80,53 @@ export function validatePng(data, grid) {
   check(offset === data.length, 'trailing data');
 }
 
-export function publishRelease(api, next, previous, files, unchanged) {
+function transient(error) {
+  return error?.code === 'ETIMEDOUT' ||
+    /\bHTTP (?:408|5\d\d)\b|\b(?:ECONNRESET|ETIMEDOUT|unexpected EOF|i\/o timeout)\b/i
+      .test(String(error?.stderr ?? error?.message));
+}
+
+function readIndex(api) {
+  try { return api.download(index); }
+  catch (error) {
+    // A transport failure alone cannot prove that the asset is missing.
+    if (!api.indexMissing()) throw error;
+    return null;
+  }
+}
+
+function switchIndex(api, next, before, pause) {
+  // A failed --clobber can leave the old asset, no asset, or a committed upload.
+  // Read back before another write. A different valid index may belong to another writer.
+  for (let attempt = 1; ; attempt++) {
+    let failure;
+    try { api.switchManifest(false); }
+    catch (error) { failure = error; }
+    const current = readIndex(api);
+    if (current?.equals(next)) return;
+    const intact = current?.equals(before);
+    if (current && !intact) {
+      let valid = false;
+      try { valid = Array.isArray(JSON.parse(current).layers); } catch { /* Invalid data. */ }
+      check(!valid, 'release changed during manifest upload');
+    }
+    if (attempt < 3 && transient(failure) && (intact || !current)) {
+      console.warn('Transient GitHub manifest error. Rechecking before retry', attempt);
+      pause(attempt * 1000);
+      const latest = readIndex(api);
+      if (latest?.equals(next)) return;
+      check(!latest || latest.equals(before), 'release changed before retry');
+      continue;
+    }
+    if (!intact) {
+      api.switchManifest(true);
+      check(api.download(index).equals(before), 'failed to restore manifest');
+    }
+    throw failure ?? Error('manifest verification failed');
+  }
+}
+
+export function publishRelease(api, next, previous, files, unchanged, pause = sleep) {
   const assets = api.list();
   const previousFiles = new Set(previous.layers.flatMap(l => l.frames.map(nameOf)));
   const keep = new Set([...previousFiles, ...files.keys()]);
@@ -97,14 +143,7 @@ export function publishRelease(api, next, previous, files, unchanged) {
   }
   if (unchanged) return;
   check(api.download(index).equals(previous.bytes), 'release changed during build');
-  try {
-    api.switchManifest(false);
-    check(api.download(index).equals(next), 'manifest verification failed');
-  } catch (error) {
-    api.switchManifest(true);
-    check(api.download(index).equals(previous.bytes), 'failed to restore manifest');
-    throw error;
-  }
+  switchIndex(api, next, previous.bytes, pause);
   for (const name of assets) {
     if (/^radar-(sum-)?\d{12}\.png$/.test(name) && !keep.has(name)) api.remove(name);
   }
@@ -115,6 +154,8 @@ function github() {
   const assets = new Map(JSON.parse(gh('view',tag,'--json','assets')).assets.map(a => [a.name,a.digest]));
   return {
     list: () => [...assets.keys()],
+    indexMissing: () => !JSON.parse(gh('view',tag,'--json','assets')).assets
+      .some(asset => asset.name === index && asset.state !== 'starter'),
     digest: name => assets.get(name),
     upload: name => gh('upload',tag,'out/'+name),
     download: name => gh('download',tag,'--pattern',name,'--output','-'),

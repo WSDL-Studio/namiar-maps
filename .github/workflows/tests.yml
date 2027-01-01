@@ -28,7 +28,9 @@ jobs:
           for t in tools/tests/test_*.py; do echo "== $t"; python3 "$t"; done
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "20"
+          node-version: "22"
+      - name: Test radar release recovery offline
+        run: node tools/tests/test-publish-radar.mjs
       - name: Test the Namiar website
         run: node tools/tests/test_namiar_page.js
 
