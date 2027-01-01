@@ -104,6 +104,22 @@ jobs:
             exit 0
           fi
           timeout -k 2s "$((remaining < 75 ? remaining : 75))s" python radar/preview/motion_pack.py
+      - name: Publish the regional snow level within the existing time budget
+        if: success() && steps.timeline.outcome == 'success' && vars.ICON_SNOW_LIMIT_R2_DEV != 'false'
+        continue-on-error: true
+        env:
+          ICON_EU_R2_DEV: "true"
+          ICON_SNOW_LIMIT_R2_DEV: "true"
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RADAR_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RADAR_R2_SECRET_ACCESS_KEY }}
+        run: |
+          remaining=$((754 - $(date +%s) + ICON_STARTED))
+          if (( remaining < 50 )); then
+            echo "::warning::Skipping snow level to preserve the retention window"
+            exit 0
+          fi
+          timeout -k 2s "$((remaining < 60 ? remaining : 60))s" python radar/preview/snow_limit.py
       - name: Verify and trim unreferenced DEV weather frames
         if: success() && github.ref == 'refs/heads/main' && vars.WEATHER_RETENTION != 'off'
         continue-on-error: true
