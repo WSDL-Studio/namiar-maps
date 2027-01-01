@@ -90,6 +90,14 @@ class Store:
                     raise
         data = self.get(self.prefix + path)[0]
         require(data and digest(data) == ref["sha256"] and len(data) == ref["size"], "frame verification failed")
+        if ROOT == "dev/weather/regional/" and self.prefix.startswith("icon-eu/") and os.getenv("RUNNER_TEMP"):
+            # Reuse this job's already verified PNGs. Cache failures never affect the primary publication.
+            try:
+                folder = Path(os.environ["RUNNER_TEMP"]) / "icon-regional"
+                folder.mkdir(exist_ok=True)
+                (folder / ref["sha256"]).write_bytes(data)
+            except OSError:
+                pass
 
 
 def current(store):
